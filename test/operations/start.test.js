@@ -1,336 +1,264 @@
-const {
-  checkIfBranchExists,
-  createCommit
-} = require("../../src/utils/git")
+const { beforeEach, describe, test } = require("node:test")
+const assert = require("node:assert/strict")
 
-const {
-  abort,
-  addJoukkoFileUnderGit,
-  askBranchFromExisting,
-  askUserConfirmation,
-  askUserForBranchName,
-  askUserInput,
-  changeToBranch,
-  checkJoukkoFile,
-  checkoutNewLocalBranch,
-  checkoutUpToDateBranch,
-  createJoukkoBranchFile,
-  preCheckForStartOk,
-  updateJoukkoBranchFileBranch
-} = require("../../src/utils/joukko")
+const { argumentsOf, mockCalls, mockModule, resetMocks } = require("../helpers/mockModule")
 
-const {
-  start
-} = require("../../src/operations/start")
+const git = mockModule(require.resolve("../../src/utils/git"), [
+  "checkIfBranchExists",
+  "createCommit",
+  "getCurrentBranch",
+])
+const joukko = mockModule(require.resolve("../../src/utils/joukko"), [
+  "abort",
+  "addJoukkoFileUnderGit",
+  "askBranchFromExisting",
+  "askUserConfirmation",
+  "askUserForBranchName",
+  "askUserInput",
+  "changeToBranch",
+  "checkJoukkoFile",
+  "checkoutNewLocalBranch",
+  "checkoutUpToDateBranch",
+  "createJoukkoBranchFile",
+  "preCheckForStartOk",
+  "updateJoukkoBranchFileBranch",
+])
+const logger = mockModule(require.resolve("../../src/utils/log"), [
+  "log",
+  "logError",
+  "logWarning",
+])
 
-jest.mock("../../src/utils/git")
-jest.mock("../../src/utils/joukko")
+const { start } = require("../../src/operations/start")
 
-abort.mockReturnValue("aborted")
+const STARTED = "Mob programming session started with joukko."
+const checkoutError = () => { throw "checkout error" }
+
+// The results of checkJoukkoFile in call order: first the current branch,
+// then the branch after the checkout or the base branch.
+const joukkoFileFound = (...results) => {
+  mockCalls(joukko.checkJoukkoFile, ...results.map(found => async () => found))
+}
+
+// The user answers the confirmation questions in this order, when they are asked:
+// 1. start on another branch, 2. start on the named branch or update the joukko file.
+const answerConfirmations = (...answers) => {
+  mockCalls(joukko.askUserConfirmation, ...answers.map(answer => async () => answer))
+}
 
 describe("start", () => {
-  describe("starting a mob programming session aborts", () => {
-    test("when the precheck fails", async () => {
-      preCheckForStartOk.mockReturnValueOnce(Promise.resolve(false))
+  beforeEach(() => {
+    resetMocks(git, joukko, logger)
+    joukko.abort.mock.mockImplementation(() => "aborted")
+    joukko.preCheckForStartOk.mock.mockImplementation(async () => true)
+    joukko.askUserForBranchName.mock.mockImplementation(async () => "my-branch")
+    joukko.askBranchFromExisting.mock.mockImplementation(async () => "my-base-branch")
+    joukko.askUserInput.mock.mockImplementation(async () => "My commit message")
+  })
+
+  test("aborts when the precheck fails", async () => {
+    joukko.preCheckForStartOk.mock.mockImplementation(async () => false)
+
+    const result = await start()
+
+    assert.equal(result, "aborted")
+    assert.equal(joukko.checkJoukkoFile.mock.callCount(), 0)
+  })
+
+  describe("without a joukko file on the current branch", () => {
+    test("aborts when the user does not confirm the start", async () => {
+      joukkoFileFound(false)
+      answerConfirmations(false)
+
       const result = await start()
-      expect(result).toEqual("aborted")
+
+      assert.equal(result, "aborted")
+      assert.equal(joukko.checkoutUpToDateBranch.mock.callCount(), 0)
     })
-    describe("with an existing joukko file", () => {
-      test("when the user doesn't want to start a session", async () => {
-        preCheckForStartOk.mockReturnValueOnce(Promise.resolve(true))
-        askUserConfirmation.mockReturnValueOnce(Promise.resolve(false))
-        checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
 
-        const result = await start()
-        expect(result).toEqual("aborted")
-      })
-      describe("and user naming an existing branch for the session", () => {
-        test("when the user doesn't want to start the session on a branch", async () => {
-          preCheckForStartOk.mockReturnValueOnce(Promise.resolve(true))
-          askUserConfirmation
-            .mockReturnValueOnce(Promise.resolve(true))
-            .mockReturnValueOnce(Promise.resolve(false))
-          checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
-          askUserForBranchName.mockReturnValueOnce(Promise.resolve("my-branch"))
-          checkIfBranchExists.mockReturnValueOnce(Promise.resolve(true))
+    test("aborts when the branch already has a joukko file", async () => {
+      joukkoFileFound(false, true)
+      answerConfirmations(true)
 
-          const result = await start()
-          expect(result).toEqual("aborted")
-        })
-        test("when the user wants to start the session on a branch but an exception is thrown", async () => {
-          preCheckForStartOk.mockReturnValueOnce(Promise.resolve(true))
-          askUserConfirmation
-            .mockReturnValueOnce(Promise.resolve(true))
-            .mockReturnValueOnce(Promise.resolve(true))
-          checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
-          askUserForBranchName.mockReturnValueOnce(Promise.resolve("my-branch"))
-          checkIfBranchExists.mockReturnValueOnce(Promise.resolve(true))
-          checkoutUpToDateBranch.mockImplementation(() => { throw("exception") })
+      const result = await start()
 
-          const result = await start()
-          expect(result).toEqual("aborted")
-        })
-        test("aborts when the user wants to start the session on a branch, but it already has a joukko file", async () => {
-          preCheckForStartOk.mockReturnValueOnce(Promise.resolve(true))
-          checkJoukkoFile
-            .mockReturnValueOnce(Promise.resolve(true))
-            .mockReturnValueOnce(Promise.resolve(true))
-          askUserConfirmation
-            .mockReturnValueOnce(Promise.resolve(true))
-            .mockReturnValueOnce(Promise.resolve(true))
-          askUserForBranchName.mockReturnValueOnce(Promise.resolve("my-branch"))
-          checkIfBranchExists.mockReturnValueOnce(Promise.resolve(true))
-          checkoutUpToDateBranch.mockImplementation((branchName) => {
-            console.log(`Mocking the checkout of branch '${branchName}'`)
-          })
-
-          const result = await start()
-          expect(result).toEqual("aborted")
-        })
-      })
-      describe("and user naming a new branch for the session", () => {
-        test("when an exception is thrown", async () => {
-          preCheckForStartOk.mockReturnValueOnce(Promise.resolve(true))
-          checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
-          askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-          askUserForBranchName.mockReturnValueOnce(Promise.resolve("my-branch"))
-          checkIfBranchExists.mockReturnValueOnce(Promise.resolve(false))
-          askBranchFromExisting.mockReturnValueOnce(Promise.resolve("my-base-branch"))
-          changeToBranch.mockImplementation(() => { throw("exception") })
-
-          const result = await start()
-          expect(result).toEqual("aborted")
-        })
-        describe("and the branch already has a joukko file", () => {
-          test("when user doesn't want to rename the branch in the joukko file", async () => {
-            preCheckForStartOk.mockReturnValueOnce(Promise.resolve(true))
-            checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
-            askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-            askUserForBranchName.mockReturnValueOnce(Promise.resolve("my-branch"))
-            checkIfBranchExists.mockReturnValueOnce(Promise.resolve(false))
-            askBranchFromExisting.mockReturnValueOnce(Promise.resolve("my-base-branch"))
-            changeToBranch.mockImplementation((branchName) => {
-              console.log(`Mocking the change of a branch to '${branchName}'`)
-            })
-            checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
-            askUserConfirmation.mockReturnValueOnce(Promise.resolve(false))
-
-            const result = await start()
-            expect(result).toEqual("aborted")
-          })
-          test("when user wants to rename the branch in the joukko file but an exception is thrown", async () => {
-            preCheckForStartOk.mockReturnValueOnce(Promise.resolve(true))
-            checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
-            askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-            askUserForBranchName.mockReturnValueOnce(Promise.resolve("my-branch"))
-            checkIfBranchExists.mockReturnValueOnce(Promise.resolve(false))
-            askBranchFromExisting.mockReturnValueOnce(Promise.resolve("my-base-branch"))
-            changeToBranch.mockImplementation((branchName) => {
-              console.log(`Mocking the change of a branch to '${branchName}'`)
-            })
-            checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
-            askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-            checkoutNewLocalBranch.mockImplementation(() => { throw("exception") })
-
-            const result = await start()
-            expect(result).toEqual("aborted")
-          })
-        })
-        describe("and the branch doesn't have a joukko file", () => {
-          test("when user doesn't want to start", async () => {
-            preCheckForStartOk.mockReturnValueOnce(Promise.resolve(true))
-            checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
-            askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-            askUserForBranchName.mockReturnValueOnce(Promise.resolve("my-branch"))
-            checkIfBranchExists.mockReturnValueOnce(Promise.resolve(false))
-            askBranchFromExisting.mockReturnValueOnce(Promise.resolve("my-base-branch"))
-            changeToBranch.mockImplementation((branchName) => {
-              console.log(`Mocking the change of a branch to '${branchName}'`)
-            })
-            checkJoukkoFile.mockReturnValueOnce(Promise.resolve(false))
-            askUserConfirmation.mockReturnValueOnce(Promise.resolve(false))
-
-            const result = await start()
-            expect(result).toEqual("aborted")
-          })
-          test("when user wants to start but an exception is thrown", async () => {
-            preCheckForStartOk.mockReturnValueOnce(Promise.resolve(true))
-            checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
-            askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-            askUserForBranchName.mockReturnValueOnce(Promise.resolve("my-branch"))
-            checkIfBranchExists.mockReturnValueOnce(Promise.resolve(false))
-            askBranchFromExisting.mockReturnValueOnce(Promise.resolve("my-base-branch"))
-            changeToBranch.mockImplementation((branchName) => {
-              console.log(`Mocking the change of a branch to '${branchName}'`)
-            })
-            checkJoukkoFile.mockReturnValueOnce(Promise.resolve(false))
-            askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-            checkoutNewLocalBranch.mockImplementation(() => { throw("exception") })
-
-            const result = await start()
-            expect(result).toEqual("aborted")
-          })
-        })
-      })
+      assert.equal(result, "aborted")
+      assert.equal(joukko.createJoukkoBranchFile.mock.callCount(), 0)
     })
-    describe("without an existing joukko file", () => {
-      test("when the user doesn't want to start a session", async () => {
-        preCheckForStartOk.mockReturnValueOnce(Promise.resolve(true))
-        checkJoukkoFile.mockReturnValueOnce(Promise.resolve(false))
-        askUserForBranchName.mockReturnValueOnce(Promise.resolve("my-branch"))
-        askUserConfirmation.mockReturnValueOnce(Promise.resolve(false))
 
-        const result = await start()
-        expect(result).toEqual("aborted")
-      })
-      test("when the user wants to start a session but the branch has a joukko file", async () => {
-        preCheckForStartOk.mockReturnValueOnce(Promise.resolve(true))
-        checkJoukkoFile.mockReturnValueOnce(Promise.resolve(false))
-        askUserForBranchName.mockReturnValueOnce(Promise.resolve("my-branch"))
-        askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-        checkoutUpToDateBranch.mockImplementation((branchName) => {
-          console.log(`Mocking the checkout of an up to date branch '${branchName}'`)
-        })
-        checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
+    test("logs the error and aborts when the joukko file creation throws", async () => {
+      joukkoFileFound(false, false)
+      answerConfirmations(true)
+      joukko.createJoukkoBranchFile.mock.mockImplementation(() => { throw "create error" })
 
-        const result = await start()
-        expect(result).toEqual("aborted")
-      })
-      test("when the user wants to start a session but an exception is thrown", async () => {
-        preCheckForStartOk.mockReturnValueOnce(Promise.resolve(true))
-        checkJoukkoFile.mockReturnValueOnce(Promise.resolve(false))
-        askUserForBranchName.mockReturnValueOnce(Promise.resolve("my-branch"))
-        askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-        checkoutUpToDateBranch.mockImplementation((branchName) => {
-          console.log(`Mocking the checkout of an up to date branch '${branchName}'`)
-        })
-        checkJoukkoFile.mockReturnValueOnce(Promise.resolve(false))
-        createJoukkoBranchFile.mockImplementation(() => { throw("exception") })
+      const result = await start()
 
-        const result = await start()
-        expect(result).toEqual("aborted")
-      })
+      assert.equal(result, "aborted")
+      assert.deepEqual(argumentsOf(logger.logError).at(-1), ["create error"])
+    })
+
+    test("starts the session on the branch with a new joukko file and a base commit", async () => {
+      joukkoFileFound(false, false)
+      answerConfirmations(true)
+
+      const result = await start()
+
+      assert.equal(result, STARTED)
+      assert.deepEqual(argumentsOf(joukko.checkoutUpToDateBranch), [["my-branch"]])
+      assert.deepEqual(argumentsOf(joukko.createJoukkoBranchFile), [["my-branch"]])
+      assert.deepEqual(argumentsOf(git.createCommit), [["My commit message"]])
     })
   })
-  describe("starting a mob programming session succeeds", () => {
-    describe("with an existing joukko file", () => {
-      describe("and user naming an existing branch for the session", () => {
-        test("when the user wants to start the session on a branch which doesn't have a joukko file", async () => {
-          preCheckForStartOk.mockReturnValueOnce(Promise.resolve(true))
-          checkJoukkoFile
-            .mockReturnValueOnce(Promise.resolve(true))
-            .mockReturnValueOnce(Promise.resolve(false))
-          askUserConfirmation
-            .mockReturnValueOnce(Promise.resolve(true))
-            .mockReturnValueOnce(Promise.resolve(true))
-          askUserForBranchName.mockReturnValueOnce(Promise.resolve("my-branch"))
-          checkIfBranchExists.mockReturnValueOnce(Promise.resolve(true))
-          checkoutUpToDateBranch.mockImplementationOnce((branchName) => {
-            console.log(`Mocking the checkout of branch '${branchName}'`)
-          })
-          createJoukkoBranchFile.mockImplementationOnce(() => {
-            console.log(`Mocking the creation of joukko file`)
-          })
-          askUserInput.mockReturnValueOnce(Promise.resolve("My commit message"))
-          addJoukkoFileUnderGit.mockImplementationOnce(() => {
-            console.log(`Mocking the addition of joukko file under git`)
-          })
-          createCommit.mockImplementationOnce(() => {
-            console.log(`Mocking the creation of a commit`)
-          })
 
-          const result = await start()
-          expect(result).toEqual("Mob programming session started with joukko.")
-        })
-      })
-      describe("and user naming a new branch for the session", () => {
-        describe("and the branch already has a joukko file", () => {
-          test("when user wants to rename the branch in the joukko file", async () => {
-            preCheckForStartOk.mockReturnValueOnce(Promise.resolve(true))
-            checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
-            askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-            askUserForBranchName.mockReturnValueOnce(Promise.resolve("my-branch"))
-            checkIfBranchExists.mockReturnValueOnce(Promise.resolve(false))
-            askBranchFromExisting.mockReturnValueOnce(Promise.resolve("my-base-branch"))
-            changeToBranch.mockImplementationOnce((branchName) => {
-              console.log(`Mocking the change of a branch to '${branchName}'`)
-            })
-            checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
-            askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-            checkoutNewLocalBranch.mockImplementationOnce((branchName) => {
-              console.log(`Mocking the checkout of a new local branch '${branchName}'`)
-            })
-            updateJoukkoBranchFileBranch.mockImplementationOnce(() => {
-              console.log(`Mocking the branch name update in the joukko file`)
-            })
-            askUserInput.mockReturnValueOnce(Promise.resolve("My commit message"))
-            addJoukkoFileUnderGit.mockImplementationOnce(() => {
-              console.log(`Mocking the addition of joukko file under git`)
-            })
-            createCommit.mockImplementationOnce(() => {
-              console.log(`Mocking the creation of a commit`)
-            })
+  describe("with a joukko file on the current branch", () => {
+    test("aborts when the user does not want a session on another branch", async () => {
+      joukkoFileFound(true)
+      answerConfirmations(false)
 
-            const result = await start()
-            expect(result).toEqual("Mob programming session started with joukko.")
-          })
-        })
-        describe("and the branch doesn't have a joukko file", () => {
-          test("when user wants to start", async () => {
-            preCheckForStartOk.mockReturnValueOnce(Promise.resolve(true))
-            checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
-            askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-            askUserForBranchName.mockReturnValueOnce(Promise.resolve("my-branch"))
-            checkIfBranchExists.mockReturnValueOnce(Promise.resolve(false))
-            askBranchFromExisting.mockReturnValueOnce(Promise.resolve("my-base-branch"))
-            changeToBranch.mockImplementation((branchName) => {
-              console.log(`Mocking the change of a branch to '${branchName}'`)
-            })
-            checkJoukkoFile.mockReturnValueOnce(Promise.resolve(false))
-            askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-            checkoutNewLocalBranch.mockImplementationOnce((branchName) => {
-              console.log(`Mocking the checkout of a new local branch '${branchName}'`)
-            })
-            createJoukkoBranchFile.mockImplementationOnce(() => {
-              console.log(`Mocking the creation of joukko file`)
-            })
-            askUserInput.mockReturnValueOnce(Promise.resolve("My commit message"))
-            addJoukkoFileUnderGit.mockImplementationOnce(() => {
-              console.log(`Mocking the addition of joukko file under git`)
-            })
-            createCommit.mockImplementationOnce(() => {
-              console.log(`Mocking the creation of a commit`)
-            })
+      const result = await start()
 
-            const result = await start()
-            expect(result).toEqual("Mob programming session started with joukko.")
-          })
-        })
-      })
+      assert.equal(result, "aborted")
+      assert.equal(joukko.askUserForBranchName.mock.callCount(), 0)
     })
-    describe("without an existing joukko file", () => {
-      test("when the user wants to start a session", async () => {
-        preCheckForStartOk.mockReturnValueOnce(Promise.resolve(true))
-        checkJoukkoFile.mockReturnValueOnce(Promise.resolve(false))
-        askUserForBranchName.mockReturnValueOnce(Promise.resolve("my-branch"))
-        askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-        checkoutUpToDateBranch.mockImplementation((branchName) => {
-          console.log(`Mocking the checkout of an up to date branch '${branchName}'`)
-        })
-        checkJoukkoFile.mockReturnValueOnce(Promise.resolve(false))
-        createJoukkoBranchFile.mockImplementation(() => {
-          console.log(`Mocking the creation of joukko file`)
-        })
-        askUserInput.mockReturnValueOnce(Promise.resolve("My commit message"))
-        addJoukkoFileUnderGit.mockImplementationOnce(() => {
-          console.log(`Mocking the addition of joukko file under git`)
-        })
-        createCommit.mockImplementationOnce(() => {
-          console.log(`Mocking the creation of a commit`)
-        })
+
+    describe("and an existing branch for the session", () => {
+      beforeEach(() => {
+        git.checkIfBranchExists.mock.mockImplementation(async () => true)
+      })
+
+      test("aborts when the user does not confirm the start", async () => {
+        joukkoFileFound(true)
+        answerConfirmations(true, false)
 
         const result = await start()
-        expect(result).toEqual("Mob programming session started with joukko.")
+
+        assert.equal(result, "aborted")
+        assert.equal(joukko.checkoutUpToDateBranch.mock.callCount(), 0)
+      })
+
+      test("aborts when the branch already has a joukko file", async () => {
+        joukkoFileFound(true, true)
+        answerConfirmations(true, true)
+
+        const result = await start()
+
+        assert.equal(result, "aborted")
+        assert.equal(joukko.createJoukkoBranchFile.mock.callCount(), 0)
+      })
+
+      test("logs the error and aborts when the branch checkout throws", async () => {
+        joukkoFileFound(true)
+        answerConfirmations(true, true)
+        joukko.checkoutUpToDateBranch.mock.mockImplementation(checkoutError)
+
+        const result = await start()
+
+        assert.equal(result, "aborted")
+        assert.deepEqual(argumentsOf(logger.logError).at(-1), ["checkout error"])
+      })
+
+      test("starts the session on the branch with a new joukko file and a base commit", async () => {
+        joukkoFileFound(true, false)
+        answerConfirmations(true, true)
+
+        const result = await start()
+
+        assert.equal(result, STARTED)
+        assert.deepEqual(argumentsOf(joukko.checkoutUpToDateBranch), [["my-branch"]])
+        assert.deepEqual(argumentsOf(joukko.createJoukkoBranchFile), [["my-branch"]])
+        assert.deepEqual(argumentsOf(git.createCommit), [["My commit message"]])
+      })
+    })
+
+    describe("and a new branch for the session", () => {
+      beforeEach(() => {
+        git.checkIfBranchExists.mock.mockImplementation(async () => false)
+      })
+
+      test("aborts with the error message when the change to the base branch throws", async () => {
+        joukkoFileFound(true)
+        answerConfirmations(true)
+        joukko.changeToBranch.mock.mockImplementation(() => { throw "change error" })
+
+        const result = await start()
+
+        assert.equal(result, "aborted")
+        assert.deepEqual(argumentsOf(joukko.abort), [["Could not start mob session on another branch. change error"]])
+        assert.equal(joukko.checkoutNewLocalBranch.mock.callCount(), 0)
+      })
+
+      describe("and a joukko file on the base branch", () => {
+        beforeEach(() => {
+          joukkoFileFound(true, true)
+        })
+
+        test("aborts when the user does not confirm the joukko file update", async () => {
+          answerConfirmations(true, false)
+
+          const result = await start()
+
+          assert.equal(result, "aborted")
+          assert.equal(joukko.checkoutNewLocalBranch.mock.callCount(), 0)
+        })
+
+        test("logs the error and aborts when the branch checkout throws", async () => {
+          answerConfirmations(true, true)
+          joukko.checkoutNewLocalBranch.mock.mockImplementation(checkoutError)
+
+          const result = await start()
+
+          assert.equal(result, "aborted")
+          assert.deepEqual(argumentsOf(logger.logError).at(-1), ["checkout error"])
+        })
+
+        test("starts the session on the new branch with an updated joukko file and a base commit", async () => {
+          answerConfirmations(true, true)
+
+          const result = await start()
+
+          assert.equal(result, STARTED)
+          assert.deepEqual(argumentsOf(joukko.changeToBranch), [["my-base-branch"]])
+          assert.deepEqual(argumentsOf(joukko.checkoutNewLocalBranch), [["my-branch"]])
+          assert.deepEqual(argumentsOf(joukko.updateJoukkoBranchFileBranch), [["my-branch"]])
+          assert.deepEqual(argumentsOf(git.createCommit), [["My commit message"]])
+        })
+      })
+
+      describe("and no joukko file on the base branch", () => {
+        beforeEach(() => {
+          joukkoFileFound(true, false)
+        })
+
+        test("aborts when the user does not confirm the start", async () => {
+          answerConfirmations(true, false)
+
+          const result = await start()
+
+          assert.equal(result, "aborted")
+          assert.equal(joukko.checkoutNewLocalBranch.mock.callCount(), 0)
+        })
+
+        test("logs the error and aborts when the branch checkout throws", async () => {
+          answerConfirmations(true, true)
+          joukko.checkoutNewLocalBranch.mock.mockImplementation(checkoutError)
+
+          const result = await start()
+
+          assert.equal(result, "aborted")
+          assert.deepEqual(argumentsOf(logger.logError).at(-1), ["checkout error"])
+        })
+
+        test("starts the session on the new branch with a new joukko file and a base commit", async () => {
+          answerConfirmations(true, true)
+
+          const result = await start()
+
+          assert.equal(result, STARTED)
+          assert.deepEqual(argumentsOf(joukko.changeToBranch), [["my-base-branch"]])
+          assert.deepEqual(argumentsOf(joukko.checkoutNewLocalBranch), [["my-branch"]])
+          assert.deepEqual(argumentsOf(joukko.createJoukkoBranchFile), [["my-branch"]])
+          assert.deepEqual(argumentsOf(git.createCommit), [["My commit message"]])
+        })
       })
     })
   })

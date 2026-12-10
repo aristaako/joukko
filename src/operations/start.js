@@ -25,8 +25,8 @@ const {
   logWarning,
 } = require("../utils/log")
 
-const abortSessionStart = () => {
-  return abort("Mob programming session not started.")
+const abortSessionStart = (message = "Mob programming session not started.") => {
+  return abort(message)
 }
 
 const handleStartWithNewBranch = async (branchName) => {

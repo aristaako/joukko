@@ -1,332 +1,161 @@
-const {
-  addAllFiles,
-  amendCommit,
-  createCommit,
-  getPreviousCommitMessage,
-  hasChanges,
-  hasUntracked,
-  undoLatestCommit,
-} = require("../../src/utils/git")
+const { beforeEach, describe, test } = require("node:test")
+const assert = require("node:assert/strict")
 
-const {
-  abort,
-  askUserConfirmation,
-  askUserInput,
-  checkJoukkoFile,
-  createJoukkoBranchFile,
-  preCheckForFinishAndPassOk,
-  pushToBranch,
-  readJoukkoFileBranch,
-  removeJoukkoBranchFile,
-} = require("../../src/utils/joukko")
+const { argumentsOf, mockCalls, mockModule, resetMocks } = require("../helpers/mockModule")
 
-const {
-  finish
-} = require("../../src/operations/finish")
+const git = mockModule(require.resolve("../../src/utils/git"), [
+  "addAllFiles",
+  "amendCommit",
+  "createCommit",
+  "getPreviousCommitMessage",
+  "hasChanges",
+  "hasUntracked",
+  "undoLatestCommit",
+])
+const joukko = mockModule(require.resolve("../../src/utils/joukko"), [
+  "abort",
+  "askUserConfirmation",
+  "askUserInput",
+  "checkJoukkoFile",
+  "createJoukkoBranchFile",
+  "preCheckForFinishAndPassOk",
+  "pushToBranch",
+  "readJoukkoFileBranch",
+  "removeJoukkoBranchFile",
+])
+const logger = mockModule(require.resolve("../../src/utils/log"), [
+  "log",
+  "logError",
+  "logWarning",
+])
 
-jest.mock("../../src/utils/git")
-jest.mock("../../src/utils/joukko")
+const { finish } = require("../../src/operations/finish")
 
-abort.mockReturnValue("aborted")
+const FINISHED = "Mob programming session finished with joukko."
+const pushError = () => { throw "push error" }
+
+// The user answers the confirmation questions in this order, when they are asked:
+// 1. amend the previous commit, 2. force push.
+const answerConfirmations = (...answers) => {
+  mockCalls(joukko.askUserConfirmation, ...answers.map(answer => async () => answer))
+}
 
 describe("finish", () => {
-  describe("finishing the mob session aborts", () => {
-    test("when the precheck fails", async () => {
-      preCheckForFinishAndPassOk.mockReturnValueOnce(Promise.resolve(false))
-
-      const result = await finish()
-      expect(result).toEqual("aborted")
-    })
-    describe("with changes", () => {
-      describe("and with a new commit", () => {
-        test("when the initial push fails and so does the following force push", async () => {
-          preCheckForFinishAndPassOk.mockReturnValueOnce(Promise.resolve(true))
-          getPreviousCommitMessage.mockReturnValueOnce(Promise.resolve("My commit message"))
-          readJoukkoFileBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-          hasChanges.mockReturnValueOnce(Promise.resolve(true))
-          hasUntracked.mockReturnValueOnce(Promise.resolve(false))
-          askUserConfirmation.mockReturnValueOnce(Promise.resolve(false))
-          askUserInput.mockReturnValueOnce(Promise.resolve("My new commit message"))
-          removeJoukkoBranchFile.mockImplementationOnce(() => {
-            console.log("Mocking the removal of branch file")
-          })
-          addAllFiles.mockImplementationOnce(() => {
-            console.log("Mocking the staging of changes")
-          })
-          createCommit.mockImplementationOnce(() => {
-            console.log("Mocking the commit creation")
-          })
-          pushToBranch.mockImplementationOnce(() => { throw("error") })
-          askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-          pushToBranch.mockImplementationOnce(() => { throw("error") })
-          undoLatestCommit.mockImplementationOnce(() => {
-            console.log("Mocking the undo of the latest commit")
-          })
-          checkJoukkoFile.mockReturnValueOnce(Promise.resolve(false))
-          createJoukkoBranchFile.mockImplementationOnce(() => {
-            console.log("Mocking the recreation of the joukko file")
-          })
-
-          const result = await finish()
-          expect(result).toEqual("aborted")
-        })
-      })
-      describe("and with amending", () => {
-        test("when the commit amendation fails", async () => {
-          preCheckForFinishAndPassOk.mockReturnValueOnce(Promise.resolve(true))
-          getPreviousCommitMessage.mockReturnValueOnce(Promise.resolve("My commit message"))
-          readJoukkoFileBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-          hasChanges.mockReturnValueOnce(Promise.resolve(true))
-          hasUntracked.mockReturnValueOnce(Promise.resolve(false))
-          askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-          removeJoukkoBranchFile.mockImplementationOnce(() => {
-            console.log("Mocking the removal of branch file")
-          })
-          addAllFiles.mockImplementationOnce(() => {
-            console.log("Mocking the staging of changes")
-          })
-          amendCommit.mockImplementationOnce(() => { throw("error") })
-          checkJoukkoFile.mockReturnValueOnce(Promise.resolve(false))
-          createJoukkoBranchFile.mockImplementationOnce(() => {
-            console.log("Mocking the recreation of the joukko file")
-          })
-
-          const result = await finish()
-          expect(result).toEqual("aborted")
-        })
-        test("when the force push fails", async () => {
-          preCheckForFinishAndPassOk.mockReturnValueOnce(Promise.resolve(true))
-          getPreviousCommitMessage.mockReturnValueOnce(Promise.resolve("My commit message"))
-          readJoukkoFileBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-          hasChanges.mockReturnValueOnce(Promise.resolve(true))
-          hasUntracked.mockReturnValueOnce(Promise.resolve(false))
-          askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-          removeJoukkoBranchFile.mockImplementationOnce(() => {
-            console.log("Mocking the removal of branch file")
-          })
-          addAllFiles.mockImplementationOnce(() => {
-            console.log("Mocking the staging of changes")
-          })
-          amendCommit.mockImplementationOnce(() => {
-            console.log("Mocking the commit amendation")
-          })
-          pushToBranch.mockImplementationOnce(() => { throw("error") })
-          checkJoukkoFile.mockReturnValueOnce(Promise.resolve(false))
-          createJoukkoBranchFile.mockImplementationOnce(() => {
-            console.log("Mocking the recreation of the joukko file")
-          })
-
-          const result = await finish()
-          expect(result).toEqual("aborted")
-        })
-      })
-    })
-    describe("without changes", () => {
-      describe("and with a new commit", () => {
-        test("when the initial push fails and user doesn't want to force push", async () => {
-          preCheckForFinishAndPassOk.mockReturnValueOnce(Promise.resolve(true))
-          getPreviousCommitMessage.mockReturnValueOnce(Promise.resolve("My commit message"))
-          readJoukkoFileBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-          hasChanges.mockReturnValueOnce(Promise.resolve(false))
-          hasUntracked.mockReturnValueOnce(Promise.resolve(false))
-          askUserConfirmation.mockReturnValueOnce(Promise.resolve(false))
-          askUserInput.mockReturnValueOnce(Promise.resolve("My new commit message"))
-          removeJoukkoBranchFile.mockImplementationOnce(() => {
-            console.log("Mocking the removal of branch file")
-          })
-          addAllFiles.mockImplementationOnce(() => {
-            console.log("Mocking the staging of changes")
-          })
-          createCommit.mockImplementationOnce(() => {
-            console.log("Mocking the commit creation")
-          })
-          pushToBranch.mockImplementationOnce(() => { throw("error") })
-          askUserConfirmation.mockReturnValueOnce(Promise.resolve(false))
-          undoLatestCommit.mockImplementationOnce(() => {
-            console.log("Mocking the undo of the latest commit")
-          })
-          checkJoukkoFile.mockReturnValueOnce(Promise.resolve(false))
-          createJoukkoBranchFile.mockImplementationOnce(() => {
-            console.log("Mocking the recreation of the joukko file")
-          })
-
-          const result = await finish()
-          expect(result).toEqual("aborted")
-        })
-        test("when the initial push fails and so does the following force push", async () => {
-          preCheckForFinishAndPassOk.mockReturnValueOnce(Promise.resolve(true))
-          getPreviousCommitMessage.mockReturnValueOnce(Promise.resolve("My commit message"))
-          readJoukkoFileBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-          hasChanges.mockReturnValueOnce(Promise.resolve(false))
-          hasUntracked.mockReturnValueOnce(Promise.resolve(false))
-          askUserConfirmation.mockReturnValueOnce(Promise.resolve(false))
-          askUserInput.mockReturnValueOnce(Promise.resolve("My new commit message"))
-          removeJoukkoBranchFile.mockImplementationOnce(() => {
-            console.log("Mocking the removal of branch file")
-          })
-          addAllFiles.mockImplementationOnce(() => {
-            console.log("Mocking the staging of changes")
-          })
-          createCommit.mockImplementationOnce(() => {
-            console.log("Mocking the commit creation")
-          })
-          pushToBranch.mockImplementationOnce(() => { throw("error") })
-          askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-          pushToBranch.mockImplementationOnce(() => { throw("error") })
-          undoLatestCommit.mockImplementationOnce(() => {
-            console.log("Mocking the undo of the latest commit")
-          })
-          checkJoukkoFile.mockReturnValueOnce(Promise.resolve(false))
-          createJoukkoBranchFile.mockImplementationOnce(() => {
-            console.log("Mocking the recreation of the joukko file")
-          })
-
-          const result = await finish()
-          expect(result).toEqual("aborted")
-        })
-        test("when the joukko file removal fails", async () => {
-          preCheckForFinishAndPassOk.mockReturnValueOnce(Promise.resolve(true))
-          getPreviousCommitMessage.mockReturnValueOnce(Promise.resolve("My commit message"))
-          readJoukkoFileBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-          hasChanges.mockReturnValueOnce(Promise.resolve(false))
-          hasUntracked.mockReturnValueOnce(Promise.resolve(false))
-          askUserConfirmation.mockReturnValueOnce(Promise.resolve(false))
-          askUserInput.mockReturnValueOnce(Promise.resolve("My new commit message"))
-          removeJoukkoBranchFile.mockImplementationOnce(() => { throw("error") })
-          checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
-
-          const result = await finish()
-          expect(result).toEqual("aborted")
-        })
-      })
-    })
+  beforeEach(() => {
+    resetMocks(git, joukko, logger)
+    joukko.abort.mock.mockImplementation(() => "aborted")
+    joukko.preCheckForFinishAndPassOk.mock.mockImplementation(async () => true)
+    joukko.readJoukkoFileBranch.mock.mockImplementation(async () => "my-branch")
+    joukko.askUserInput.mock.mockImplementation(async () => "My new commit message")
+    joukko.checkJoukkoFile.mock.mockImplementation(async () => false)
+    git.getPreviousCommitMessage.mock.mockImplementation(async () => "My commit message")
+    git.hasChanges.mock.mockImplementation(async () => true)
+    git.hasUntracked.mock.mockImplementation(async () => false)
   })
-  describe("finishing the mob session succeeds", () => {
-    describe("with changes", () => {
-      test("and with a new commit", async () => {
-        preCheckForFinishAndPassOk.mockReturnValueOnce(Promise.resolve(true))
-        getPreviousCommitMessage.mockReturnValueOnce(Promise.resolve("My commit message"))
-        readJoukkoFileBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-        hasChanges.mockReturnValueOnce(Promise.resolve(true))
-        hasUntracked.mockReturnValueOnce(Promise.resolve(false))
-        askUserConfirmation.mockReturnValueOnce(Promise.resolve(false))
-        askUserInput.mockReturnValueOnce(Promise.resolve("My new commit message"))
-        removeJoukkoBranchFile.mockImplementationOnce(() => {
-          console.log("Mocking the removal of branch file")
-        })
-        addAllFiles.mockImplementationOnce(() => {
-          console.log("Mocking the staging of changes")
-        })
-        createCommit.mockImplementationOnce(() => {
-          console.log("Mocking the commit creation")
-        })
-        pushToBranch.mockImplementationOnce(() => {
-          console.log("Mocking the push to the remote branch")
-        })
 
-        const result = await finish()
-        expect(result).toEqual("Mob programming session finished with joukko.")
-      })
-      test("and with amending", async () => {
-        preCheckForFinishAndPassOk.mockReturnValueOnce(Promise.resolve(true))
-        getPreviousCommitMessage.mockReturnValueOnce(Promise.resolve("My commit message"))
-        readJoukkoFileBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-        hasChanges.mockReturnValueOnce(Promise.resolve(false))
-        hasUntracked.mockReturnValueOnce(Promise.resolve(true))
-        askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-        removeJoukkoBranchFile.mockImplementationOnce(() => {
-          console.log("Mocking the removal of branch file")
-        })
-        addAllFiles.mockImplementationOnce(() => {
-          console.log("Mocking the staging of changes")
-        })
-        amendCommit.mockImplementationOnce(() => {
-          console.log("Mocking the commit amendation")
-        })
-        pushToBranch.mockImplementationOnce(() => {
-          console.log("Mocking the push to the remote branch")
-        })
+  test("aborts when the precheck fails", async () => {
+    joukko.preCheckForFinishAndPassOk.mock.mockImplementation(async () => false)
 
-        const result = await finish()
-        expect(result).toEqual("Mob programming session finished with joukko.")
-      })
-    })
-    describe("without any changes", () => {
-      describe("and with a new commit", () => {
-        test("when the initial push is accepted", async () => {
-          preCheckForFinishAndPassOk.mockReturnValueOnce(Promise.resolve(true))
-          getPreviousCommitMessage.mockReturnValueOnce(Promise.resolve("My commit message"))
-          readJoukkoFileBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-          hasChanges.mockReturnValueOnce(Promise.resolve(false))
-          hasUntracked.mockReturnValueOnce(Promise.resolve(false))
-          askUserConfirmation.mockReturnValueOnce(Promise.resolve(false))
-          askUserInput.mockReturnValueOnce(Promise.resolve("My new commit message"))
-          removeJoukkoBranchFile.mockImplementationOnce(() => {
-            console.log("Mocking the removal of branch file")
-          })
-          addAllFiles.mockImplementationOnce(() => {
-            console.log("Mocking the staging of changes")
-          })
-          createCommit.mockImplementationOnce(() => {
-            console.log("Mocking the commit creation")
-          })
-          pushToBranch.mockImplementationOnce(() => {
-            console.log("Mocking the push to the remote branch")
-          })
-  
-          const result = await finish()
-          expect(result).toEqual("Mob programming session finished with joukko.")
-        })
-        test("when the initial push fails and a force push is required", async () => {
-          preCheckForFinishAndPassOk.mockReturnValueOnce(Promise.resolve(true))
-          getPreviousCommitMessage.mockReturnValueOnce(Promise.resolve("My commit message"))
-          readJoukkoFileBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-          hasChanges.mockReturnValueOnce(Promise.resolve(false))
-          hasUntracked.mockReturnValueOnce(Promise.resolve(false))
-          askUserConfirmation.mockReturnValueOnce(Promise.resolve(false))
-          askUserInput.mockReturnValueOnce(Promise.resolve("My new commit message"))
-          removeJoukkoBranchFile.mockImplementationOnce(() => {
-            console.log("Mocking the removal of branch file")
-          })
-          addAllFiles.mockImplementationOnce(() => {
-            console.log("Mocking the staging of changes")
-          })
-          createCommit.mockImplementationOnce(() => {
-            console.log("Mocking the commit creation")
-          })
-          pushToBranch.mockImplementationOnce(() => { throw("error") })
-          askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-          pushToBranch.mockImplementationOnce(() => {
-            console.log("Mocking the force push to the remote branch")
-          })
-  
-          const result = await finish()
-          expect(result).toEqual("Mob programming session finished with joukko.")
-        })
-      })
-      test("and with amending", async () => {
-        preCheckForFinishAndPassOk.mockReturnValueOnce(Promise.resolve(true))
-        getPreviousCommitMessage.mockReturnValueOnce(Promise.resolve("My commit message"))
-        readJoukkoFileBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-        hasChanges.mockReturnValueOnce(Promise.resolve(false))
-        hasUntracked.mockReturnValueOnce(Promise.resolve(false))
-        askUserConfirmation.mockReturnValueOnce(Promise.resolve(true))
-        removeJoukkoBranchFile.mockImplementationOnce(() => {
-          console.log("Mocking the removal of branch file")
-        })
-        addAllFiles.mockImplementationOnce(() => {
-          console.log("Mocking the staging of changes")
-        })
-        amendCommit.mockImplementationOnce(() => {
-          console.log("Mocking the commit amendation")
-        })
-        pushToBranch.mockImplementationOnce(() => {
-          console.log("Mocking the push to the remote branch")
-        })
+    const result = await finish()
 
-        const result = await finish()
-        expect(result).toEqual("Mob programming session finished with joukko.")
-      })
-    })
+    assert.equal(result, "aborted")
+    assert.equal(joukko.removeJoukkoBranchFile.mock.callCount(), 0)
+  })
+
+  test("keeps the joukko file and aborts when the joukko file removal throws", async () => {
+    answerConfirmations(false)
+    joukko.removeJoukkoBranchFile.mock.mockImplementation(() => { throw "remove error" })
+    joukko.checkJoukkoFile.mock.mockImplementation(async () => true)
+
+    const result = await finish()
+
+    assert.equal(result, "aborted")
+    assert.equal(joukko.createJoukkoBranchFile.mock.callCount(), 0)
+  })
+
+  test("recreates the joukko file and aborts when the amend throws", async () => {
+    answerConfirmations(true)
+    git.amendCommit.mock.mockImplementation(() => { throw "amend error" })
+
+    const result = await finish()
+
+    assert.equal(result, "aborted")
+    assert.deepEqual(argumentsOf(joukko.createJoukkoBranchFile), [["my-branch", true]])
+  })
+
+  test("recreates the joukko file and aborts when the force push after the amend fails", async () => {
+    answerConfirmations(true)
+    joukko.pushToBranch.mock.mockImplementation(pushError)
+
+    const result = await finish()
+
+    assert.equal(result, "aborted")
+    assert.deepEqual(argumentsOf(joukko.pushToBranch), [["my-branch", ["--force"]]])
+    assert.deepEqual(argumentsOf(joukko.createJoukkoBranchFile), [["my-branch", true]])
+  })
+
+  test("undoes the new commit, recreates the joukko file and aborts when the push fails and the user declines a force push", async () => {
+    answerConfirmations(false, false)
+    mockCalls(joukko.pushToBranch, pushError)
+
+    const result = await finish()
+
+    assert.equal(result, "aborted")
+    assert.equal(git.undoLatestCommit.mock.callCount(), 1)
+    assert.deepEqual(argumentsOf(joukko.createJoukkoBranchFile), [["my-branch", true]])
+  })
+
+  test("undoes the new commit, recreates the joukko file and aborts when the push and the force push fail", async () => {
+    answerConfirmations(false, true)
+    mockCalls(joukko.pushToBranch, pushError, pushError)
+
+    const result = await finish()
+
+    assert.equal(result, "aborted")
+    assert.equal(git.undoLatestCommit.mock.callCount(), 1)
+    assert.deepEqual(argumentsOf(joukko.createJoukkoBranchFile), [["my-branch", true]])
+  })
+
+  test("removes the joukko file and finishes with a new commit", async () => {
+    answerConfirmations(false)
+
+    const result = await finish()
+
+    assert.equal(result, FINISHED)
+    assert.equal(joukko.removeJoukkoBranchFile.mock.callCount(), 1)
+    assert.deepEqual(argumentsOf(git.createCommit), [["My new commit message"]])
+    assert.deepEqual(argumentsOf(joukko.pushToBranch), [["my-branch"]])
+  })
+
+  test("removes the joukko file and finishes with an amend and a force push", async () => {
+    answerConfirmations(true)
+
+    const result = await finish()
+
+    assert.equal(result, FINISHED)
+    assert.equal(joukko.removeJoukkoBranchFile.mock.callCount(), 1)
+    assert.equal(git.amendCommit.mock.callCount(), 1)
+    assert.deepEqual(argumentsOf(joukko.pushToBranch), [["my-branch", ["--force"]]])
+  })
+
+  test("finishes with a force push when the push of the new commit fails", async () => {
+    answerConfirmations(false, true)
+    mockCalls(joukko.pushToBranch, pushError, () => undefined)
+
+    const result = await finish()
+
+    assert.equal(result, FINISHED)
+    assert.deepEqual(argumentsOf(joukko.pushToBranch), [["my-branch"], ["my-branch", ["--force"]]])
+    assert.equal(git.undoLatestCommit.mock.callCount(), 0)
+  })
+
+  test("finishes and asks to amend the joukko file removal when there are no changes", async () => {
+    git.hasChanges.mock.mockImplementation(async () => false)
+    answerConfirmations(true)
+
+    const result = await finish()
+
+    assert.equal(result, FINISHED)
+    assert.deepEqual(argumentsOf(joukko.askUserConfirmation), [["Would you like to amend joukko file removal to the previous commit?"]])
   })
 })

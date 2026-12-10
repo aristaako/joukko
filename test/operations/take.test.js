@@ -1,82 +1,79 @@
-const {
-  abort,
-  askBranchFromExisting,
-  checkJoukkoFile,
-  checkoutUpToDateBranch,
-  createJoukkoBranchFile,
-  preCheckForTakeOk,
-  readJoukkoFileBranch
-} = require("../../src/utils/joukko")
+const { beforeEach, describe, test } = require("node:test")
+const assert = require("node:assert/strict")
 
-const {
-  take
-} = require("../../src/operations/take")
+const { argumentsOf, mockCalls, mockModule, resetMocks } = require("../helpers/mockModule")
 
-jest.mock("../../src/utils/git")
-jest.mock("../../src/utils/joukko")
+const joukko = mockModule(require.resolve("../../src/utils/joukko"), [
+  "abort",
+  "askBranchFromExisting",
+  "checkJoukkoFile",
+  "checkoutUpToDateBranch",
+  "createJoukkoBranchFile",
+  "preCheckForTakeOk",
+  "readJoukkoFileBranch",
+])
+const logger = mockModule(require.resolve("../../src/utils/log"), [
+  "log",
+  "logError",
+])
 
-abort.mockReturnValue("aborted")
+const { take } = require("../../src/operations/take")
+
+const TAKEN = "Mob Programming - Reins successfully taken with joukko."
 
 describe("take", () => {
-  describe("taking the reins aborts", () => {
-    test("when the precheck fails", async () => {
-      preCheckForTakeOk.mockReturnValueOnce(Promise.resolve(false))
-
-      const result = await take()
-      expect(result).toEqual("aborted")
-    })
-    test("when the checking out the joukko branch fails", async () => {
-      preCheckForTakeOk.mockReturnValueOnce(Promise.resolve(true))
-      checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
-      readJoukkoFileBranch.mockReturnValueOnce("my-branch")
-      checkoutUpToDateBranch.mockImplementationOnce(() => { throw("error") })
-
-      const result = await take()
-      expect(result).toEqual("aborted")
-    })
+  beforeEach(() => {
+    resetMocks(joukko, logger)
+    joukko.abort.mock.mockImplementation(() => "aborted")
+    joukko.preCheckForTakeOk.mock.mockImplementation(async () => true)
+    joukko.readJoukkoFileBranch.mock.mockImplementation(async () => "my-branch")
+    joukko.askBranchFromExisting.mock.mockImplementation(async () => "my-branch")
   })
-  describe("taking the reins succeeds", () => {
-    describe("with the branch being read from an existing file", () => {
-      test("and the branch containing the joukko file after checkout", async () => {
-        preCheckForTakeOk.mockReturnValueOnce(Promise.resolve(true))
-        checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
-        readJoukkoFileBranch.mockReturnValueOnce("my-branch")
-        checkoutUpToDateBranch.mockImplementationOnce(() => {
-          console.log("Mocking the checkout of up to date branch")
-        })
-        checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
-  
-        const result = await take()
-        expect(result).toEqual("Mob Programming - Reins successfully taken with joukko.")
-      })
-      test("and the joukko file being created after checkout", async () => {
-        preCheckForTakeOk.mockReturnValueOnce(Promise.resolve(true))
-        checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
-        readJoukkoFileBranch.mockReturnValueOnce("my-branch")
-        checkoutUpToDateBranch.mockImplementationOnce(() => {
-          console.log("Mocking the checkout of up to date branch")
-        })
-        checkJoukkoFile.mockReturnValueOnce(Promise.resolve(false))
-        createJoukkoBranchFile.mockImplementationOnce(() => {
-          console.log("Mocking the creation of joukko branch file")
-        })
-        const result = await take()
-        expect(result).toEqual("Mob Programming - Reins successfully taken with joukko.")
-      })
-    })
-    describe("with the branch being asked from the user", () => {
-      test("and the branch containing the joukko file after checkout", async () => {
-        preCheckForTakeOk.mockReturnValueOnce(Promise.resolve(true))
-        checkJoukkoFile.mockReturnValueOnce(Promise.resolve(false))
-        askBranchFromExisting.mockReturnValueOnce("my-branch")
-        checkoutUpToDateBranch.mockImplementationOnce(() => {
-          console.log("Mocking the checkout of up to date branch")
-        })
-        checkJoukkoFile.mockReturnValueOnce(Promise.resolve(true))
-  
-        const result = await take()
-        expect(result).toEqual("Mob Programming - Reins successfully taken with joukko.")
-      })
-    })
+
+  test("aborts when the precheck fails", async () => {
+    joukko.preCheckForTakeOk.mock.mockImplementation(async () => false)
+
+    const result = await take()
+
+    assert.equal(result, "aborted")
+    assert.equal(joukko.checkoutUpToDateBranch.mock.callCount(), 0)
+  })
+
+  test("logs the error and aborts when the branch checkout throws", async () => {
+    joukko.checkJoukkoFile.mock.mockImplementation(async () => true)
+    joukko.checkoutUpToDateBranch.mock.mockImplementation(() => { throw "checkout error" })
+
+    const result = await take()
+
+    assert.equal(result, "aborted")
+    assert.deepEqual(argumentsOf(logger.logError).at(-1), ["checkout error"])
+  })
+
+  test("takes the reins on the branch from the joukko file", async () => {
+    joukko.checkJoukkoFile.mock.mockImplementation(async () => true)
+
+    const result = await take()
+
+    assert.equal(result, TAKEN)
+    assert.deepEqual(argumentsOf(joukko.checkoutUpToDateBranch), [["my-branch", false]])
+    assert.equal(joukko.createJoukkoBranchFile.mock.callCount(), 0)
+  })
+
+  test("takes the reins and creates the joukko file when the branch has none after checkout", async () => {
+    mockCalls(joukko.checkJoukkoFile, async () => true, async () => false)
+
+    const result = await take()
+
+    assert.equal(result, TAKEN)
+    assert.deepEqual(argumentsOf(joukko.createJoukkoBranchFile), [["my-branch"]])
+  })
+
+  test("takes the reins on the branch that the user selects when no joukko file exists", async () => {
+    mockCalls(joukko.checkJoukkoFile, async () => false, async () => true)
+
+    const result = await take()
+
+    assert.equal(result, TAKEN)
+    assert.deepEqual(argumentsOf(joukko.checkoutUpToDateBranch), [["my-branch", true]])
   })
 })
