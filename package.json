@@ -1,10 +1,16 @@
 {
   "name": "joukko",
-  "version": "1.0.2-beta",
+  "version": "1.0.2",
   "description": "Joukko - a mob programming session helper tool",
   "main": "src/index.js",
   "bin": {
     "joukko": "src/index.js"
+  },
+  "files": [
+    "src"
+  ],
+  "engines": {
+    "node": ">=22"
   },
   "repository": {
     "type": "git",
