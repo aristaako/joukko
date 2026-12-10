@@ -17,12 +17,9 @@
   },
   "homepage": "https://github.com/aristaako/joukko#readme",
   "dependencies": {
-    "simple-git": "3.7.1"
+    "simple-git": "4.1.0"
   },
   "scripts": {
-    "test": "jest"
-  },
-  "devDependencies": {
-    "jest": "^26.6.3"
+    "test": "node --test \"test/**/*.test.js\""
   }
 }

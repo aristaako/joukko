@@ -1,4 +1,4 @@
-const simpleGit = require("simple-git")
+const { simpleGit } = require("simple-git")
 const git = simpleGit()
 
 const {
@@ -176,7 +176,7 @@ const pushTo = async (remote, branch, options = []) => {
   logGit(`git push ${remote} ${branch} ${options.toString()}`)
   const response = await git.push(remote, branch, options)
   const remoteMessages = response.remoteMessages
-  if (remoteMessages && remoteMessages.all && remoteMessages.all !== []) {
+  if (remoteMessages?.all?.length > 0) {
     logGitMessages(remoteMessages.all)
   }
 }

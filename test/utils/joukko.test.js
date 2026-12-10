@@ -1,26 +1,46 @@
-const {
-  createFileWithJson,
-  fileExists,
-  readFileContent,
-} = require("../../src/utils/file")
+const { beforeEach, describe, test } = require("node:test")
+const assert = require("node:assert/strict")
 
-const {
-  abortRebase,
-  checkIfBranchExistsInRemote,
-  checkIfBranchExistsLocally,
-  checkoutBranch,
-  checkoutNewBranch,
-  deleteBranch,
-  getCurrentBranch,
-  getDefaultBranch,
-  getPathForGitRoot,
-  hasChanges,
-  hasUntracked,
-  improveKnowledgeOfRemoteBranches,
-  isGitDirectory,
-  updateBranchWithPullRebase,
-  getStatus,
-} = require("../../src/utils/git")
+const { argumentsOf, mockModule, resetMocks } = require("../helpers/mockModule")
+
+const file = mockModule(require.resolve("../../src/utils/file"), [
+  "createFileWithJson",
+  "fileExists",
+  "readFileContent",
+  "removeFile",
+])
+const git = mockModule(require.resolve("../../src/utils/git"), [
+  "abortRebase",
+  "addFile",
+  "checkIfBranchExistsInRemote",
+  "checkIfBranchExistsLocally",
+  "checkoutBranch",
+  "checkoutNewBranch",
+  "deleteBranch",
+  "getCurrentBranch",
+  "getDefaultBranch",
+  "getPathForGitRoot",
+  "getRemoteBranches",
+  "getStatus",
+  "hasChanges",
+  "hasUntracked",
+  "improveKnowledgeOfRemoteBranches",
+  "isGitDirectory",
+  "pushTo",
+  "renameBranch",
+  "updateBranchWithPullRebase",
+])
+const logger = mockModule(require.resolve("../../src/utils/log"), [
+  "log",
+  "logError",
+  "logNok",
+  "logOk",
+  "logWarning",
+])
+const userInput = mockModule(require.resolve("../../src/utils/userInput"), [
+  "getUserConfirmation",
+  "getUserInput",
+])
 
 const {
   changeToBranch,
@@ -47,1037 +67,679 @@ const {
   updateBranch,
 } = require("../../src/utils/joukko")
 
-const {
-  log,
-  logError,
-  logWarning,
-} = require("../../src/utils/log")
+const returns = (mockFunction, value) => mockFunction.mock.mockImplementation(() => value)
+const resolves = (mockFunction, value) => mockFunction.mock.mockImplementation(async () => value)
+const throws = (mockFunction, error) => mockFunction.mock.mockImplementation(() => { throw error })
 
-const {
-  getUserConfirmation,
-} = require("../../src/utils/userInput")
+const joukkoFileContains = content => {
+  returns(file.fileExists, true)
+  returns(file.readFileContent, content)
+}
 
-jest.mock("../../src/utils/file")
-jest.mock("../../src/utils/git")
-jest.mock("../../src/utils/log")
-jest.mock("../../src/utils/userInput")
+const branches = ({ current, defaultBranch }) => {
+  resolves(git.getCurrentBranch, current)
+  resolves(git.getDefaultBranch, defaultBranch)
+}
 
 describe("joukko", () => {
+  beforeEach(() => {
+    resetMocks(file, git, logger, userInput)
+    resolves(git.getPathForGitRoot, "repo-root-path")
+  })
+
   describe("getBranchNameFromRemotePath", () => {
-    test("returns branch name without remote name", () => {
-      const remotePathMain = "origin/main"
-      const remotePathDevelop = "origin/develop"
-      const remotePathAddNewFeature = "origin/add-new-feature"
-      expect(getBranchNameFromRemotePath(remotePathMain)).toEqual("main")
-      expect(getBranchNameFromRemotePath(remotePathDevelop)).toEqual("develop")
-      expect(getBranchNameFromRemotePath(remotePathAddNewFeature)).toEqual("add-new-feature")
+    test("returns the branch name without the remote name", () => {
+      assert.equal(getBranchNameFromRemotePath("origin/main"), "main")
+      assert.equal(getBranchNameFromRemotePath("origin/develop"), "develop")
+      assert.equal(getBranchNameFromRemotePath("origin/add-new-feature"), "add-new-feature")
     })
   })
+
   describe("getBranchNamesFromRemotePathBranchList", () => {
-    test("returns branch name my-branch from the remote path branch", () => {
-      const remoteBranches = {
-        all: ["remote/my-branch"]
-      }
-      expect(getBranchNamesFromRemotePathBranchList(remoteBranches)).toEqual(["my-branch"])
+    test("returns the branch names without the remote name", () => {
+      assert.deepEqual(getBranchNamesFromRemotePathBranchList({ all: ["remote/my-branch"] }), ["my-branch"])
     })
-    test("returns list of remote path branches sorted alphabetically", () => {
-      const remoteBranches = {
-        all: [
-          "origin/main",
-          "origin/develop",
-          "origin/add-new-feature"
-        ]
-      }
-      const branchNames = [
-        "add-new-feature",
-        "develop",
-        "main"
-      ]
-      expect(getBranchNamesFromRemotePathBranchList(remoteBranches)).toEqual(branchNames)
+
+    test("returns the branch names in alphabetical order", () => {
+      const remoteBranches = { all: ["origin/main", "origin/develop", "origin/add-new-feature"] }
+
+      assert.deepEqual(getBranchNamesFromRemotePathBranchList(remoteBranches), ["add-new-feature", "develop", "main"])
     })
   })
+
   describe("getBranchNamesForListing", () => {
-    const numberColorOn = "\x1b[32m"
-    const numberColorOff = "\x1b[0m"
-    const remoteBrancheNames = [
-        "add-new-feature",
-        "develop",
-        "main"
-      ]
-    test("returns only branch names when showOptionOther is false", () => { 
-      const branchNamesForListing = [
-        `[${numberColorOn}0${numberColorOff}]: add-new-feature`,
-        `[${numberColorOn}1${numberColorOff}]: develop`,
-        `[${numberColorOn}2${numberColorOff}]: main`
-      ]
-      expect(getBranchNamesForListing(remoteBrancheNames, false)).toEqual(branchNamesForListing)
+    const numbered = (index, text) => `[\x1b[32m${index}\x1b[0m]: ${text}`
+    const branchNames = ["add-new-feature", "develop", "main"]
+
+    test("returns the numbered branch names when showOptionOther is false", () => {
+      assert.deepEqual(getBranchNamesForListing(branchNames, false), [
+        numbered(0, "add-new-feature"),
+        numbered(1, "develop"),
+        numbered(2, "main"),
+      ])
     })
-    test("returns branch names with option 'other' when showOptionOther is true", () => {
-      const branchNamesForListing = [
-        `[${numberColorOn}0${numberColorOff}]: add-new-feature`,
-        `[${numberColorOn}1${numberColorOff}]: develop`,
-        `[${numberColorOn}2${numberColorOff}]: main`,
-        `[${numberColorOn}3${numberColorOff}]: Other...`
-      ]
-      expect(getBranchNamesForListing(remoteBrancheNames, true)).toEqual(branchNamesForListing)
+
+    test("returns the numbered branch names and the option Other when showOptionOther is true", () => {
+      assert.deepEqual(getBranchNamesForListing(branchNames, true), [
+        numbered(0, "add-new-feature"),
+        numbered(1, "develop"),
+        numbered(2, "main"),
+        numbered(3, "Other..."),
+      ])
     })
   })
+
   describe("isSelectedOptionValid", () => {
-    test("returns true when user selection is within the option count array", () => {
-      const firstSelection = "3  "
-      const secondSelection = "  4"
-      const thirdSelection = "0"
-      const optionCount = 5
-      expect(isSelectedOptionValid(firstSelection, optionCount)).toEqual(true)
-      expect(isSelectedOptionValid(secondSelection, optionCount)).toEqual(true)
-      expect(isSelectedOptionValid(thirdSelection, optionCount)).toEqual(true)
+    test("returns false when the selection is not a number", () => {
+      assert.equal(isSelectedOptionValid("b3", 5), false)
+      assert.equal(isSelectedOptionValid("number", 5), false)
     })
-    test("returns false when user selection does not contain a valid number", () => {
-      const firstSelection = "b3"
-      const secondSelection = "number"
-      const optionCount = 5
-      expect(isSelectedOptionValid(firstSelection, optionCount)).toEqual(false)
-      expect(isSelectedOptionValid(secondSelection, optionCount)).toEqual(false)
+
+    test("returns false when the selection is outside the options", () => {
+      assert.equal(isSelectedOptionValid("-1", 5), false)
+      assert.equal(isSelectedOptionValid("5", 5), false)
     })
-    test("returns false when user selection is not within the option count array", () => {
-      const firstSelection = "-1"
-      const secondSelection = "5"
-      const optionCount = 5
-      expect(isSelectedOptionValid(firstSelection, optionCount)).toEqual(false)
-      expect(isSelectedOptionValid(secondSelection, optionCount)).toEqual(false)
+
+    test("returns true when the selection is inside the options, also with spaces around it", () => {
+      assert.equal(isSelectedOptionValid("3  ", 5), true)
+      assert.equal(isSelectedOptionValid("  4", 5), true)
+      assert.equal(isSelectedOptionValid("0", 5), true)
     })
   })
+
   describe("changeToBranch", () => {
-    test("throws empty branch name exception when the target branch name is empty", async () => {
-      try {
-        await changeToBranch("")
-        expect(true).toBe(false) // fails the test if nothing is thrown
-      } catch (error) {
-        expect(error).toEqual("Branch name is empty.")
-      }
-      try {
-        await changeToBranch()
-        expect(true).toBe(false) // fails the test if nothing is thrown
-      } catch (error) {
-        expect(error).toEqual("Branch name is empty.")
-      }
+    test("throws when the branch name is empty", async () => {
+      await assert.rejects(changeToBranch(""), error => error === "Branch name is empty.")
+      await assert.rejects(changeToBranch(), error => error === "Branch name is empty.")
     })
-    test("throws already on the branch exception when current branch is the same as the target branch", async () => {
-      getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-      try {
-        await changeToBranch("my-branch")
-        expect(true).toBe(false) // fails the test if nothing is thrown
-      } catch (error) {
-        expect(error).toEqual("Already on the branch.")
-      }
+
+    test("throws when the branch is the current branch", async () => {
+      resolves(git.getCurrentBranch, "my-branch")
+
+      await assert.rejects(changeToBranch("my-branch"), error => error === "Already on the branch.")
     })
-    test("calls checkoutBranch function when current branch is different from the target branch", async () => {
-      getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-      const branchCheckoutFunction = jest.fn()
-      checkoutBranch.mockImplementationOnce(() => {
-        branchCheckoutFunction()
-      })
+
+    test("checks out the branch when it is not the current branch", async () => {
+      resolves(git.getCurrentBranch, "my-branch")
 
       await changeToBranch("my-new-branch")
-      expect(branchCheckoutFunction).toBeCalled()
+
+      assert.deepEqual(argumentsOf(git.checkoutBranch), [["my-new-branch"]])
     })
   })
+
   describe("changeToDefaultBranch", () => {
-    test("throws no default branch found exception when default branch is empty", async () => {
-      getDefaultBranch.mockReturnValueOnce(Promise.resolve(""))
-      try {
-        await changeToDefaultBranch()
-        expect(true).toBe(false) // fails the test if nothing is thrown
-      } catch (error) {
-        expect(error).toEqual("No default branch found.")
-      }
+    test("throws when no default branch is found", async () => {
+      resolves(git.getDefaultBranch, "")
+
+      await assert.rejects(changeToDefaultBranch(), error => error === "No default branch found.")
     })
-    test("throws current branch is the default branch exception when already on the default branch", async () => {
-      getDefaultBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-      getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-      try {
-        await changeToDefaultBranch()
-        expect(true).toBe(false) // fails the test if nothing is thrown
-      } catch (error) {
-        expect(error).toEqual("Current branch is the default branch.")
-      }
+
+    test("throws when the current branch is the default branch", async () => {
+      branches({ current: "my-branch", defaultBranch: "my-branch" })
+
+      await assert.rejects(changeToDefaultBranch(), error => error === "Current branch is the default branch.")
     })
-    test("calls checkoutBranch function when current branch is different from the default branch", async () => {
-      getDefaultBranch.mockReturnValueOnce(Promise.resolve("my-default-branch"))
-      getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-      const branchCheckoutFunction = jest.fn()
-      checkoutBranch.mockImplementationOnce(() => {
-        branchCheckoutFunction()
-      })
+
+    test("checks out the default branch when it is not the current branch", async () => {
+      branches({ current: "my-branch", defaultBranch: "my-default-branch" })
 
       await changeToDefaultBranch()
-      expect(branchCheckoutFunction).toBeCalled()
+
+      assert.deepEqual(argumentsOf(git.checkoutBranch), [["my-default-branch"]])
     })
   })
+
   describe("changeToJoukkoMobBranch", () => {
-    test("throws no joukko mob branch given exception when no joukko branch is given", async () => {
-      try {
-        await changeToJoukkoMobBranch()
-        expect(true).toBe(false) // fails the test if nothing is thrown
-      } catch (error) {
-        expect(error).toEqual("No joukko mob branch given.")
-      }
-    })
-    test("throws current branch is the joukko mob branch exception when given joukko branch is the current branch", async () => {
-      getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-      try {
-        await changeToJoukkoMobBranch("my-branch")
-        expect(true).toBe(false) // fails the test if nothing is thrown
-      } catch (error) {
-        expect(error).toEqual("Current branch is the joukko mob branch.")
-      }
+    beforeEach(() => {
+      resolves(git.getCurrentBranch, "my-branch")
     })
 
-    test("calls checkoutBranch when joukko mob branch is found locally", async () => {
-      getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-      checkIfBranchExistsLocally.mockReturnValueOnce(Promise.resolve(true))
-      const branchCheckoutFunction = jest.fn()
-      checkoutBranch.mockImplementationOnce(() => {
-        return Promise.resolve(branchCheckoutFunction())
-      })
-      improveKnowledgeOfRemoteBranches.mockImplementationOnce(() => {
-        console.log("Mocking improveKnowledgeOfRemoteBranches()")
-      })
-      checkIfBranchExistsInRemote.mockImplementationOnce(branchName => Promise.resolve(false))
+    test("throws when no mob branch is given", async () => {
+      await assert.rejects(changeToJoukkoMobBranch(), error => error === "No joukko mob branch given.")
+    })
+
+    test("throws when the mob branch is the current branch", async () => {
+      await assert.rejects(changeToJoukkoMobBranch("my-branch"), error => error === "Current branch is the joukko mob branch.")
+    })
+
+    test("checks out and updates the mob branch when it exists locally", async () => {
+      resolves(git.checkIfBranchExistsLocally, true)
+      resolves(git.checkIfBranchExistsInRemote, true)
+      resolves(git.checkoutBranch, undefined)
 
       await changeToJoukkoMobBranch("my-mob-branch")
-      expect(branchCheckoutFunction).toBeCalled()
+
+      assert.deepEqual(argumentsOf(git.checkoutBranch), [["my-mob-branch"]])
+      assert.deepEqual(argumentsOf(git.updateBranchWithPullRebase), [["my-mob-branch"]])
     })
-    describe("with joukko mob branch not found locally", () => {
-      test("calls checkoutBranch when the joukko mob branch is found in remote", async () => {
-        getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-        checkIfBranchExistsLocally.mockReturnValueOnce(Promise.resolve(false))
-        improveKnowledgeOfRemoteBranches.mockImplementationOnce(() => {
-          console.log("Mocking improveKnowledgeOfRemoteBranches()")
-        })
-        checkIfBranchExistsInRemote.mockReturnValueOnce(Promise.resolve(true))
-        const branchCheckoutFunction = jest.fn()
-        checkoutBranch.mockImplementationOnce(() => {
-          return Promise.resolve(branchCheckoutFunction())
-        })
 
-        await changeToJoukkoMobBranch("my-mob-branch")
-        expect(branchCheckoutFunction).toBeCalled()
-      })
-      test("calls checkoutBranch when the joukko mob branch is not found in remote", async () => {
-        getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-        checkIfBranchExistsLocally.mockReturnValueOnce(Promise.resolve(false))
-        improveKnowledgeOfRemoteBranches.mockImplementationOnce(() => {
-          console.log("Mocking improveKnowledgeOfRemoteBranches()")
-        })
-        checkIfBranchExistsInRemote.mockReturnValueOnce(Promise.resolve(false))
-        const newBranchCheckoutFunction = jest.fn()
-        checkoutNewBranch.mockImplementationOnce(() => {
-          return Promise.resolve(newBranchCheckoutFunction())
-        })
+    test("checks out the mob branch from remote when it exists only in remote", async () => {
+      resolves(git.checkIfBranchExistsLocally, false)
+      resolves(git.checkIfBranchExistsInRemote, true)
 
-        await changeToJoukkoMobBranch("my-mob-branch")
-        expect(newBranchCheckoutFunction).toBeCalled()
-      })
+      await changeToJoukkoMobBranch("my-mob-branch")
+
+      assert.deepEqual(argumentsOf(git.checkoutBranch), [["my-mob-branch"]])
+      assert.equal(git.checkoutNewBranch.mock.callCount(), 0)
+    })
+
+    test("creates the mob branch when it exists neither locally nor in remote", async () => {
+      resolves(git.checkIfBranchExistsLocally, false)
+      resolves(git.checkIfBranchExistsInRemote, false)
+
+      await changeToJoukkoMobBranch("my-mob-branch")
+
+      assert.deepEqual(argumentsOf(git.checkoutNewBranch), [["my-mob-branch"]])
+      assert.equal(git.checkoutBranch.mock.callCount(), 0)
     })
   })
+
   describe("checkJoukkoFile", () => {
-    describe("returns false", () => {
-      test("when joukko file does not exist", () => {
-        getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repoRoot"))
-        fileExists.mockReturnValueOnce(Promise.resolve(false))
-        
-        expect(checkJoukkoFile()).resolves.toEqual(false)
-      })
-      test("when joukko file exists but doesn't contain branch name", () => {
-        getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repoRoot"))
-        fileExists.mockReturnValueOnce(Promise.resolve(true))
-        getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repoRoot"))
-        readFileContent.mockReturnValueOnce(Promise.resolve('{"test": "shouldFail"}'))
-        
-        expect(checkJoukkoFile()).resolves.toEqual(false)
-      })
+    test("returns false when the joukko file does not exist", async () => {
+      returns(file.fileExists, false)
+
+      assert.equal(await checkJoukkoFile(), false)
     })
-    test("returns true when joukko file exists and contains branch name", () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repoRoot"))
-      fileExists.mockReturnValueOnce(Promise.resolve(true))
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repoRoot"))
-      readFileContent.mockReturnValueOnce(Promise.resolve('{"branch": "branchName"}'))
-      
-      expect(checkJoukkoFile()).resolves.toEqual(true)
+
+    test("returns false when the joukko file has no branch name", async () => {
+      joukkoFileContains('{"test": "shouldFail"}')
+
+      assert.equal(await checkJoukkoFile(), false)
+    })
+
+    test("returns true when the joukko file has a branch name", async () => {
+      joukkoFileContains('{"branch": "my-branch"}')
+
+      assert.equal(await checkJoukkoFile(), true)
     })
   })
+
   describe("checkoutUpToDateBranch", () => {
-    describe("calls checkoutBranch", () => {
-      test("when branch doesn't exist in remote, but exists locally and is not the current branch", async () => {
-        improveKnowledgeOfRemoteBranches.mockImplementationOnce(() => {
-          console.log("Mocking improveKnowledgeOfRemoteBranches()")
-        })
-        checkIfBranchExistsInRemote.mockReturnValueOnce(Promise.resolve(false))
-        checkIfBranchExistsLocally.mockReturnValueOnce(Promise.resolve(true))
-        getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-current-branch"))
-        const branchCheckoutFunction = jest.fn()
-        checkoutBranch.mockImplementationOnce(() => {
-          return Promise.resolve(branchCheckoutFunction())
-        })
+    test("checks out the local branch when the branch is not in remote", async () => {
+      resolves(git.checkIfBranchExistsInRemote, false)
+      resolves(git.checkIfBranchExistsLocally, true)
+      resolves(git.getCurrentBranch, "my-current-branch")
 
-        await checkoutUpToDateBranch("my-branch")
-        expect(branchCheckoutFunction).toBeCalled()
-      })
+      await checkoutUpToDateBranch("my-branch")
+
+      assert.deepEqual(argumentsOf(git.checkoutBranch), [["my-branch"]])
+      assert.equal(git.checkoutNewBranch.mock.callCount(), 0)
     })
-    describe("calls checkoutNewBranch", () => {
-      test("when branch doesn't exist in remote or locally and is not the current branch", async () => {
-        improveKnowledgeOfRemoteBranches.mockImplementationOnce(() => {
-          console.log("Mocking improveKnowledgeOfRemoteBranches()")
-        })
-        checkIfBranchExistsInRemote.mockReturnValueOnce(Promise.resolve(false))
-        checkIfBranchExistsLocally.mockReturnValueOnce(Promise.resolve(false))
-        getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-current-branch"))
-        const newBranchCheckoutFunction = jest.fn()
-        checkoutNewBranch.mockImplementationOnce(() => {
-          return Promise.resolve(newBranchCheckoutFunction())
-        })
 
-        await checkoutUpToDateBranch("my-branch")
-        expect(newBranchCheckoutFunction).toBeCalled()
-      })
+    test("creates a local branch when the branch is neither in remote nor local", async () => {
+      resolves(git.checkIfBranchExistsInRemote, false)
+      resolves(git.checkIfBranchExistsLocally, false)
+      resolves(git.getCurrentBranch, "my-current-branch")
+
+      await checkoutUpToDateBranch("my-branch")
+
+      assert.deepEqual(argumentsOf(git.checkoutNewBranch), [["my-branch"]])
+      assert.equal(git.checkoutBranch.mock.callCount(), 0)
     })
-    describe("calls getDefaultBranch and checkoutBranch via reCheckoutBranchFromRemote", () => {
-      test("when branch is found in remote", async () => {
-        improveKnowledgeOfRemoteBranches.mockImplementationOnce(() => {
-          console.log("Mocking improveKnowledgeOfRemoteBranches()")
-        })
-        checkIfBranchExistsInRemote.mockReturnValueOnce(Promise.resolve(true))
-        getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-        const getDefaultBranchFunction = jest.fn(() => "my-default-branch")
-        getDefaultBranch.mockImplementationOnce(() => {
-          console.log("Mocking the get of the default branch name")
-          return Promise.resolve(getDefaultBranchFunction())
-        })
-        checkoutBranch.mockImplementationOnce(() => {
-          console.log("Mocking the checkout of default branch")
-        })
-        deleteBranch.mockImplementationOnce(() => {
-          console.log("Mocking the deletion of the local mob branch")
-        })
-        const branchCheckoutFunction = jest.fn()
-        checkoutBranch.mockImplementationOnce(() => {
-          console.log("Mocking the checkout of the mob branch from remote")
-          return Promise.resolve(branchCheckoutFunction())
-        })
 
-        await checkoutUpToDateBranch("my-branch")
-        expect(getDefaultBranchFunction).toBeCalled()
-        expect(branchCheckoutFunction).toBeCalled()
-      })
+    test("deletes the current branch and checks it out from remote when the branch is in remote", async () => {
+      resolves(git.checkIfBranchExistsInRemote, true)
+      branches({ current: "my-branch", defaultBranch: "my-default-branch" })
+
+      await checkoutUpToDateBranch("my-branch")
+
+      assert.deepEqual(argumentsOf(git.deleteBranch), [["my-branch"]])
+      assert.deepEqual(argumentsOf(git.checkoutBranch), [["my-default-branch"], ["my-branch"]])
     })
   })
+
   describe("createJoukkoBranchFile", () => {
-    test("calls createFileWithJson and log", async () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      const fileCreationFunction = jest.fn()
-      createFileWithJson.mockImplementationOnce(() => {
-        console.log("Mocking file creation")
-        return Promise.resolve(fileCreationFunction())
-      })
-      const logFunction = jest.fn()
-      log.mockImplementationOnce(() => {
-        console.log("Mocking log")
-        return Promise.resolve(logFunction())
-      })
+    test("throws the error when the file creation fails", async () => {
+      throws(file.createFileWithJson, "file creation error")
 
+      await assert.rejects(createJoukkoBranchFile("my-branch"), error => error === "file creation error")
+    })
+
+    test("creates the joukko file with the branch and logs it", async () => {
       await createJoukkoBranchFile("my-branch")
-      expect(fileCreationFunction).toBeCalled()
-      expect(logFunction).toBeCalled()
-    })
-    test("calls createFileWithJson but not log", async () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      const fileCreationFunction = jest.fn()
-      createFileWithJson.mockImplementationOnce(() => {
-        console.log("Mocking file creation")
-        return Promise.resolve(fileCreationFunction())
-      })
-      const logFunction = jest.fn()
-      log.mockImplementationOnce(() => {
-        console.log("Mocking log")
-        return Promise.resolve(logFunction())
-      })
 
+      assert.deepEqual(argumentsOf(file.createFileWithJson), [["repo-root-path", ".joukko", '{"branch":"my-branch"}']])
+      assert.deepEqual(argumentsOf(logger.log), [["Joukko branch file created."]])
+    })
+
+    test("creates the joukko file without a log when silent is true", async () => {
       await createJoukkoBranchFile("my-branch", true)
-      expect(fileCreationFunction).toBeCalled()
-      expect(logFunction).not.toBeCalled()
-    })
-    test("throws error when file creation fails", async () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      createFileWithJson.mockImplementationOnce(() => { throw("file creation error") })
-      try {
-        await createJoukkoBranchFile("my-branch")
-        expect(true).toBe(false) // fails the test if nothing is thrown
-      } catch (error) {
-        expect(error).toEqual("file creation error")
-      }
+
+      assert.equal(file.createFileWithJson.mock.callCount(), 1)
+      assert.equal(logger.log.mock.callCount(), 0)
     })
   })
+
   describe("isBranchCurrentBranch", () => {
-    test("returns true when given branch is the current branch", () => {
-      getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-current-branch"))
-      
-      expect(isBranchCurrentBranch("my-current-branch")).resolves.toEqual(true)
+    test("returns false when the branch is not the current branch", async () => {
+      resolves(git.getCurrentBranch, "my-current-branch")
+
+      assert.equal(await isBranchCurrentBranch("my-branch"), false)
     })
-    test("returns false when given branch is not the current branch", () => {
-      getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-current-branch"))
-      
-      expect(isBranchCurrentBranch("my-branch")).resolves.toEqual(false)
+
+    test("returns true when the branch is the current branch", async () => {
+      resolves(git.getCurrentBranch, "my-current-branch")
+
+      assert.equal(await isBranchCurrentBranch("my-current-branch"), true)
     })
   })
+
   describe("isCurrentBranchTheDefaultBranch", () => {
-    test("returns true when current branch is the default branch", () => {
-      getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-current-branch"))
-      getDefaultBranch.mockReturnValueOnce(Promise.resolve("my-current-branch"))
-      
-      expect(isCurrentBranchTheDefaultBranch()).resolves.toEqual(true)
+    test("returns false when the current branch is not the default branch", async () => {
+      branches({ current: "my-current-branch", defaultBranch: "my-default-branch" })
+
+      assert.equal(await isCurrentBranchTheDefaultBranch(), false)
     })
-    test("returns false when current branch is not the default branch", () => {
-      getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-current-branch"))
-      getDefaultBranch.mockReturnValueOnce(Promise.resolve("my-default-branch"))
-      
-      expect(isCurrentBranchTheDefaultBranch()).resolves.toEqual(false)
+
+    test("returns true when the current branch is the default branch", async () => {
+      branches({ current: "my-current-branch", defaultBranch: "my-current-branch" })
+
+      assert.equal(await isCurrentBranchTheDefaultBranch(), true)
     })
   })
+
   describe("joukkoFileEmpty", () => {
-    test("returns true when file has no content", () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce()
-      
-      expect(joukkoFileEmpty()).resolves.toEqual(true)
+    test("returns true when the file has no content", async () => {
+      returns(file.readFileContent, undefined)
+
+      assert.equal(await joukkoFileEmpty(), true)
     })
-    test("returns true when file is empty", () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce("")
-      
-      expect(joukkoFileEmpty()).resolves.toEqual(true)
+
+    test("returns true when the file content is empty", async () => {
+      returns(file.readFileContent, "")
+
+      assert.equal(await joukkoFileEmpty(), true)
     })
-    test("returns true when file contains only spaces", () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce("     ")
-      
-      expect(joukkoFileEmpty()).resolves.toEqual(true)
+
+    test("returns true when the file content is only spaces", async () => {
+      returns(file.readFileContent, "     ")
+
+      assert.equal(await joukkoFileEmpty(), true)
     })
-    test("returns false when file has is not empty", () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce("content")
-      
-      expect(joukkoFileEmpty()).resolves.toEqual(false)
+
+    test("returns false when the file has content", async () => {
+      returns(file.readFileContent, "content")
+
+      assert.equal(await joukkoFileEmpty(), false)
     })
   })
+
   describe("joukkoFileHasBranchName", () => {
-    test("returns false when file has no content", () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce("")
-      
-      expect(joukkoFileHasBranchName()).resolves.toEqual(false)
+    test("returns false when the file content is empty", async () => {
+      returns(file.readFileContent, "")
+
+      assert.equal(await joukkoFileHasBranchName(), false)
     })
-    test("returns false when file doesn't have valid json content", () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce("content")
-      
-      expect(joukkoFileHasBranchName()).resolves.toEqual(false)
+
+    test("returns false when the file content is not valid JSON", async () => {
+      returns(file.readFileContent, "content")
+
+      assert.equal(await joukkoFileHasBranchName(), false)
     })
-    test("returns false when file has valid json, but doesn't have branch key", () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce("{}")
-      
-      expect(joukkoFileHasBranchName()).resolves.toEqual(false)
+
+    test("returns false when the file JSON has no branch key", async () => {
+      returns(file.readFileContent, "{}")
+
+      assert.equal(await joukkoFileHasBranchName(), false)
     })
-    test("returns false when file has valid json and branch key without value", () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce('{"branch": ""}')
-      
-      expect(joukkoFileHasBranchName()).resolves.toEqual(false)
+
+    test("returns false when the file JSON has an empty branch", async () => {
+      returns(file.readFileContent, '{"branch": ""}')
+
+      assert.equal(await joukkoFileHasBranchName(), false)
     })
-    test("returns true when file has valid json and branch key", () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce('{"branch": "my-branch"}')
-      
-      expect(joukkoFileHasBranchName()).resolves.toEqual(true)
+
+    test("returns true when the file JSON has a branch", async () => {
+      returns(file.readFileContent, '{"branch": "my-branch"}')
+
+      assert.equal(await joukkoFileHasBranchName(), true)
     })
   })
+
   describe("preCheckForFinishAndPassOk", () => {
-    test("returns false when current directory is not a git directory", () => {
-      isGitDirectory.mockReturnValueOnce(Promise.resolve(false))
-      
-      expect(preCheckForFinishAndPassOk()).resolves.toEqual(false)
+    beforeEach(() => {
+      resolves(git.isGitDirectory, true)
+      joukkoFileContains('{"branch": "my-branch"}')
+      resolves(git.getCurrentBranch, "my-branch")
     })
-    test("returns false when joukko file doesn't exist", () => {
-      isGitDirectory.mockReturnValueOnce(Promise.resolve(true))
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      fileExists.mockReturnValueOnce(Promise.resolve(false))
 
-      expect(preCheckForFinishAndPassOk()).resolves.toEqual(false)
+    test("returns false when the directory is not a git directory", async () => {
+      resolves(git.isGitDirectory, false)
+
+      assert.equal(await preCheckForFinishAndPassOk(), false)
     })
-    test("returns false when joukko file doesn't have branch name", () => {
-      isGitDirectory.mockReturnValueOnce(Promise.resolve(true))
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      fileExists.mockReturnValueOnce(Promise.resolve(true))
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce('{"branch": ""}')
 
-      expect(preCheckForFinishAndPassOk()).resolves.toEqual(false)
+    test("returns false when the joukko file does not exist", async () => {
+      returns(file.fileExists, false)
+
+      assert.equal(await preCheckForFinishAndPassOk(), false)
     })
-    test("returns false when current branch is different from the joukko branch", () => {
-      isGitDirectory.mockReturnValueOnce(Promise.resolve(true))
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      fileExists.mockReturnValueOnce(Promise.resolve(true))
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce('{"branch": "my-branch"}')
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce('{"branch": "my-branch"}')
-      getCurrentBranch.mockReturnValueOnce('{"branch": "my-current-branch"}')
 
-      expect(preCheckForFinishAndPassOk()).resolves.toEqual(false)
+    test("returns false when the joukko file has no branch name", async () => {
+      joukkoFileContains('{"branch": ""}')
+
+      assert.equal(await preCheckForFinishAndPassOk(), false)
     })
-    test("returns true when current branch is the same as the joukko branch", () => {
-      isGitDirectory.mockReturnValueOnce(Promise.resolve(true))
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      fileExists.mockReturnValueOnce(Promise.resolve(true))
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce('{"branch": "my-branch"}')
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce('{"branch": "my-branch"}')
-      getCurrentBranch.mockReturnValueOnce("my-branch")
 
-      expect(preCheckForFinishAndPassOk()).resolves.toEqual(true)
+    test("returns false when the current branch is not the joukko branch", async () => {
+      resolves(git.getCurrentBranch, "my-current-branch")
+
+      assert.equal(await preCheckForFinishAndPassOk(), false)
+    })
+
+    test("returns true when the current branch is the joukko branch", async () => {
+      assert.equal(await preCheckForFinishAndPassOk(), true)
     })
   })
+
   describe("preCheckForRenameOk", () => {
-    test("returns false when current directory is not a git directory", () => {
-      isGitDirectory.mockReturnValueOnce(Promise.resolve(false))
-      
-      expect(preCheckForRenameOk()).resolves.toEqual(false)
+    beforeEach(() => {
+      resolves(git.isGitDirectory, true)
+      branches({ current: "my-current-branch", defaultBranch: "my-default-branch" })
+      joukkoFileContains('{"branch": "my-current-branch"}')
     })
-    test("returns false when current branch is the default branch", () => {
-      isGitDirectory.mockReturnValueOnce(Promise.resolve(true))
-      getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-current-branch"))
-      getDefaultBranch.mockReturnValueOnce(Promise.resolve("my-current-branch"))
 
-      expect(preCheckForRenameOk()).resolves.toEqual(false)
+    test("returns false when the directory is not a git directory", async () => {
+      resolves(git.isGitDirectory, false)
+
+      assert.equal(await preCheckForRenameOk(), false)
     })
-    test("returns false when joukko file doesn't exist", () => {
-      isGitDirectory.mockReturnValueOnce(Promise.resolve(true))
-      getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-current-branch"))
-      getDefaultBranch.mockReturnValueOnce(Promise.resolve("my-default-branch"))
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      fileExists.mockReturnValueOnce(Promise.resolve(false))
 
-      expect(preCheckForRenameOk()).resolves.toEqual(false)
+    test("returns false when the current branch is the default branch", async () => {
+      resolves(git.getDefaultBranch, "my-current-branch")
+
+      assert.equal(await preCheckForRenameOk(), false)
     })
-    test("returns false when joukko file doesn't have branch name", () => {
-      isGitDirectory.mockReturnValueOnce(Promise.resolve(true))
-      getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-current-branch"))
-      getDefaultBranch.mockReturnValueOnce(Promise.resolve("my-default-branch"))
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      fileExists.mockReturnValueOnce(Promise.resolve(true))
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce('{"branch": ""}')
 
-      expect(preCheckForRenameOk()).resolves.toEqual(false)
+    test("returns false when the joukko file does not exist", async () => {
+      returns(file.fileExists, false)
+
+      assert.equal(await preCheckForRenameOk(), false)
     })
-    test("returns true when current branch is not the default branch and joukko file has branch name", () => {
-      isGitDirectory.mockReturnValueOnce(Promise.resolve(true))
-      getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-current-branch"))
-      getDefaultBranch.mockReturnValueOnce(Promise.resolve("my-default-branch"))
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      fileExists.mockReturnValueOnce(Promise.resolve(true))
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce('{"branch": "my-branch"}')
 
-      expect(preCheckForRenameOk()).resolves.toEqual(true)
+    test("returns false when the joukko file has no branch name", async () => {
+      joukkoFileContains('{"branch": ""}')
+
+      assert.equal(await preCheckForRenameOk(), false)
+    })
+
+    test("returns true when the current branch is not the default branch and the joukko file has a branch name", async () => {
+      assert.equal(await preCheckForRenameOk(), true)
     })
   })
+
   describe("preCheckForStartOk", () => {
-    test("returns false when current directory is not a git directory", () => {
-      isGitDirectory.mockReturnValueOnce(Promise.resolve(false))
-      
-      expect(preCheckForStartOk()).resolves.toEqual(false)
+    beforeEach(() => {
+      resolves(git.isGitDirectory, true)
+      resolves(git.hasChanges, false)
     })
-    test("returns false when changes are found", () => {
-      isGitDirectory.mockReturnValueOnce(Promise.resolve(true))
-      hasChanges.mockReturnValueOnce(Promise.resolve(true))
 
-      expect(preCheckForStartOk()).resolves.toEqual(false)
+    test("returns false when the directory is not a git directory", async () => {
+      resolves(git.isGitDirectory, false)
+
+      assert.equal(await preCheckForStartOk(), false)
     })
-    test("returns true when changes are not found", () => {
-      isGitDirectory.mockReturnValueOnce(Promise.resolve(true))
-      hasChanges.mockReturnValueOnce(Promise.resolve(false))
 
-      expect(preCheckForStartOk()).resolves.toEqual(true)
+    test("returns false when there are changes", async () => {
+      resolves(git.hasChanges, true)
+
+      assert.equal(await preCheckForStartOk(), false)
+    })
+
+    test("returns true when there are no changes", async () => {
+      assert.equal(await preCheckForStartOk(), true)
     })
   })
+
   describe("preCheckForTakeOk", () => {
-    test("returns false when current directory is not a git directory", () => {
-      isGitDirectory.mockReturnValueOnce(Promise.resolve(false))
-      
-      expect(preCheckForTakeOk()).resolves.toEqual(false)
+    beforeEach(() => {
+      resolves(git.isGitDirectory, true)
+      resolves(git.hasChanges, false)
+      resolves(git.hasUntracked, false)
     })
-    test("returns false when changes are found", () => {
-      isGitDirectory.mockReturnValueOnce(Promise.resolve(true))
-      hasChanges.mockReturnValueOnce(Promise.resolve(true))
 
-      expect(preCheckForTakeOk()).resolves.toEqual(false)
+    test("returns false when the directory is not a git directory", async () => {
+      resolves(git.isGitDirectory, false)
+
+      assert.equal(await preCheckForTakeOk(), false)
     })
-    test("returns false when untracked files are found", () => {
-      isGitDirectory.mockReturnValueOnce(Promise.resolve(true))
-      hasChanges.mockReturnValueOnce(Promise.resolve(false))
-      hasUntracked.mockReturnValueOnce(Promise.resolve(true))
 
-      expect(preCheckForTakeOk()).resolves.toEqual(false)
+    test("returns false when there are changes", async () => {
+      resolves(git.hasChanges, true)
+
+      assert.equal(await preCheckForTakeOk(), false)
     })
-    test("returns true when changes or untracked files are not found", () => {
-      isGitDirectory.mockReturnValueOnce(Promise.resolve(true))
-      hasChanges.mockReturnValueOnce(Promise.resolve(false))
-      hasUntracked.mockReturnValueOnce(Promise.resolve(false))
 
-      expect(preCheckForTakeOk()).resolves.toEqual(true)
+    test("returns false when there are untracked files", async () => {
+      resolves(git.hasUntracked, true)
+
+      assert.equal(await preCheckForTakeOk(), false)
+    })
+
+    test("returns true when there are no changes and no untracked files", async () => {
+      assert.equal(await preCheckForTakeOk(), true)
     })
   })
+
   describe("readJoukkoFileBranch", () => {
-    test("throws error when joukko file has no content ", async () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce()
+    const readError = error => error === "Could not read branch from joukko file."
 
-      try {
-        await readJoukkoFileBranch()
-        expect(true).toBe(false) // fails the test if nothing is thrown
-      } catch (error) {
-        expect(error).toEqual("Could not read branch from joukko file.")
-      }
+    test("throws when the file has no content", async () => {
+      returns(file.readFileContent, undefined)
+
+      await assert.rejects(readJoukkoFileBranch(), readError)
     })
-    test("throws error when file doesn't have valid json content", async () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce("content")
-      
-      try {
-        await readJoukkoFileBranch()
-        expect(true).toBe(false) // fails the test if nothing is thrown
-      } catch (error) {
-        expect(error).toEqual("Could not read branch from joukko file.")
-      }
+
+    test("throws when the file content is not valid JSON", async () => {
+      returns(file.readFileContent, "content")
+
+      await assert.rejects(readJoukkoFileBranch(), readError)
     })
-    test("throws error when file has valid json, but doesn't have branch key", async () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce('{"git": "version"}')
-      
-      try {
-        await readJoukkoFileBranch()
-        expect(true).toBe(false) // fails the test if nothing is thrown
-      } catch (error) {
-        expect(error).toEqual("Could not read branch from joukko file.")
-      }
+
+    test("throws when the file JSON has no branch key", async () => {
+      returns(file.readFileContent, '{"git": "version"}')
+
+      await assert.rejects(readJoukkoFileBranch(), readError)
     })
-    test("throws error when file has valid json and branch key without value", async () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce('{"branch": ""}')
-      
-      try {
-        await readJoukkoFileBranch()
-        expect(true).toBe(false) // fails the test if nothing is thrown
-      } catch (error) {
-        expect(error).toEqual("Could not read branch from joukko file.")
-      }
+
+    test("throws when the file JSON has an empty branch", async () => {
+      returns(file.readFileContent, '{"branch": ""}')
+
+      await assert.rejects(readJoukkoFileBranch(), readError)
     })
-    test("returns branch name when joukko file contains a json with branch key and value", () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockReturnValueOnce('{"branch": "my-branch"}')
-      
-      expect(readJoukkoFileBranch()).resolves.toEqual("my-branch")
+
+    test("returns the branch from the file JSON", async () => {
+      returns(file.readFileContent, '{"branch": "my-branch"}')
+
+      assert.equal(await readJoukkoFileBranch(), "my-branch")
     })
   })
+
   describe("readJoukkoFileContent", () => {
-    test("calls logError when reading file content fails", async () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockImplementationOnce(() => {
-        console.log("Mocking readFileContent() error")
-        throw("error")
-      })
-      const logErrorFunction = jest.fn()
-      logError.mockImplementationOnce(() => {
-        logErrorFunction()
-      })
+    test("logs the error and returns undefined when reading the file throws", async () => {
+      throws(file.readFileContent, "read error")
 
-      await readJoukkoFileContent()
-      expect(logErrorFunction).toBeCalled()
+      const content = await readJoukkoFileContent()
+
+      assert.equal(content, undefined)
+      assert.deepEqual(argumentsOf(logger.logError), [["read error"]])
     })
-    test("returns file content", async () => {
-      getPathForGitRoot.mockReturnValueOnce(Promise.resolve("repo-root-path"))
-      readFileContent.mockImplementationOnce(() => {
-        console.log("Mocking readFileContent()")
-        return "this-is-content"
-      })
 
-      expect(readJoukkoFileContent()).resolves.toEqual("this-is-content")
+    test("returns the file content", async () => {
+      returns(file.readFileContent, "this-is-content")
+
+      assert.equal(await readJoukkoFileContent(), "this-is-content")
     })
   })
+
   describe("reCheckoutBranchFromRemote", () => {
-    describe("when given branch is the current branch", () => {
-      describe("and current branch is not the default branch", () =>  {
-        test("checks out the default branch and then deletes and re-checkouts the given branch", async () => {
-          const currentBranch = "my-branch"
-          const defaultBranch = "my-default-branch"
-          getCurrentBranch.mockReturnValueOnce(Promise.resolve(currentBranch))
-          getDefaultBranch.mockReturnValueOnce(Promise.resolve(defaultBranch))
-          const defaultBranchCheckoutFunction = jest.fn()
-          checkoutBranch.mockImplementationOnce(branchToCheckout => {
-            console.log("Mocking the checkout of default branch")
-            defaultBranchCheckoutFunction()
-            expect(branchToCheckout).toEqual(defaultBranch)
-          })
-          const branchDeleteFunction = jest.fn()
-          deleteBranch.mockImplementationOnce(branchToDelete => {
-            console.log("Mocking the deletion of the original current branch")
-            branchDeleteFunction()
-            expect(branchToDelete).toEqual(currentBranch)
-          })
-          const branchCheckoutFunction = jest.fn()
-          checkoutBranch.mockImplementationOnce(branchToCheckout => {
-            console.log("Mocking the checkout of the given branch branch")
-            branchCheckoutFunction()
-            expect(branchToCheckout).toEqual(currentBranch)
-          })
- 
-          await reCheckoutBranchFromRemote("my-branch")
-          expect(defaultBranchCheckoutFunction).toBeCalled()
-          expect(branchDeleteFunction).toBeCalled()
-          expect(branchCheckoutFunction).toBeCalled()
-        })
-        test("calls logError when default branch checkout fails", async () => {
-          getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-          getDefaultBranch.mockReturnValueOnce(Promise.resolve("my-default-branch"))
-          checkoutBranch.mockImplementationOnce(() => { throw("error") })
-          const logErrorFunction = jest.fn()
-          logError.mockImplementationOnce(() => {
-            console.log("Mocking logError()")
-            logErrorFunction()
-          })
-
-          try {
-            await reCheckoutBranchFromRemote("my-branch")
-            expect(true).toBe(false) // fails the test if nothing is thrown
-          } catch (error) {
-            expect(true).toBe(true)
-          }
-          expect(logErrorFunction).toBeCalled()
-        })
-        test("calls logError when branch deletion fails", async () => {
-          const defaultBranch = "my-default-branch"
-          getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-          getDefaultBranch.mockReturnValueOnce(Promise.resolve(defaultBranch))
-          const defaultBranchCheckoutFunction = jest.fn()
-          checkoutBranch.mockImplementationOnce(branchToCheckout => {
-            console.log("Mocking the checkout of default branch")
-            defaultBranchCheckoutFunction()
-            expect(branchToCheckout).toEqual(defaultBranch)
-          })
-          deleteBranch.mockImplementationOnce(() => { throw("error") })
-          const logErrorFunction = jest.fn()
-          logError.mockImplementationOnce(() => {
-            console.log("Mocking logError()")
-            logErrorFunction()
-          })
-
-          try {
-            await reCheckoutBranchFromRemote("my-branch")
-            expect(true).toBe(false) // fails the test if nothing is thrown
-          } catch (error) {
-            expect(true).toBe(true)
-          }
-          expect(defaultBranchCheckoutFunction).toBeCalled()
-          expect(logErrorFunction).toBeCalled()
-        })
+    describe("when the branch is the current branch", () => {
+      beforeEach(() => {
+        branches({ current: "my-branch", defaultBranch: "my-default-branch" })
       })
-      describe("and current branch is the default branch", () =>  {
-        test("throws error", async () => {
-          getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-          getDefaultBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-          
-          try {
-            await reCheckoutBranchFromRemote("my-branch")
-            expect(true).toBe(false) // fails the test if nothing is thrown
-          } catch (error) {
-            expect(error).toBe("Current branch is the default branch. Can't remove the branch and checkout.")
-          }
-        })
+
+      test("throws when the branch is the default branch", async () => {
+        resolves(git.getDefaultBranch, "my-branch")
+
+        await assert.rejects(
+          reCheckoutBranchFromRemote("my-branch"),
+          error => error === "Current branch is the default branch. Can't remove the branch and checkout.",
+        )
+      })
+
+      test("logs an error and throws when the checkout of the default branch fails", async () => {
+        throws(git.checkoutBranch, "checkout error")
+
+        await assert.rejects(reCheckoutBranchFromRemote("my-branch"), error => error === "checkout error")
+
+        assert.deepEqual(argumentsOf(logger.logError), [["Could not re-checkout branch."]])
+        assert.equal(git.deleteBranch.mock.callCount(), 0)
+      })
+
+      test("logs an error and throws when the branch deletion fails", async () => {
+        throws(git.deleteBranch, "delete error")
+
+        await assert.rejects(reCheckoutBranchFromRemote("my-branch"), error => error === "delete error")
+
+        assert.deepEqual(argumentsOf(logger.logError), [
+          ["Could not remove local branch 'my-branch'."],
+          ["Could not re-checkout branch."],
+        ])
+      })
+
+      test("checks out the default branch, deletes the branch and checks it out from remote", async () => {
+        await reCheckoutBranchFromRemote("my-branch")
+
+        assert.deepEqual(argumentsOf(git.deleteBranch), [["my-branch"]])
+        assert.deepEqual(argumentsOf(git.checkoutBranch), [["my-default-branch"], ["my-branch"]])
       })
     })
-    describe("when given branch is not the current branch", () => {
-      describe("and branch is found locally", () => {
-        test("deletes and re-checkouts the given branch", async () => {
-          getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-current-branch"))
-          getDefaultBranch.mockReturnValueOnce(Promise.resolve("my-default-branch"))
-          checkIfBranchExistsLocally.mockReturnValueOnce(Promise.resolve(true))
-          const branchDeleteFunction = jest.fn()
-          deleteBranch.mockImplementationOnce(branchToDelete => {
-            console.log("Mocking the deletion of the original current branch")
-            branchDeleteFunction()
-            expect(branchToDelete).toEqual("my-branch")
-          })
-          const branchCheckoutFunction = jest.fn()
-          checkoutBranch.mockImplementationOnce(branchToCheckout => {
-            console.log("Mocking the checkout of the given branch branch")
-            branchCheckoutFunction()
-            expect(branchToCheckout).toEqual("my-branch")
-          })
 
-          await reCheckoutBranchFromRemote("my-branch")
-          expect(branchDeleteFunction).toBeCalled()
-          expect(branchCheckoutFunction).toBeCalled()
-        })
-        test("throws error when the given branch is the default branch", async () => {
-          getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-current-branch"))
-          getDefaultBranch.mockReturnValueOnce(Promise.resolve("my-default-branch"))
-          checkIfBranchExistsLocally.mockReturnValueOnce(Promise.resolve(true))
-     
-          try {
-            await reCheckoutBranchFromRemote("my-default-branch")
-            expect(true).toBe(false) // fails the test if nothing is thrown
-          } catch (error) {
-            expect(error).toBe("The given branch is the default branch. Can't remove the branch.")
-          }
-        })
+    describe("when the branch is not the current branch", () => {
+      beforeEach(() => {
+        branches({ current: "my-current-branch", defaultBranch: "my-default-branch" })
       })
-      describe("and branch is not found locally", () => {
-        test("checkouts the given branch", async () => {
-          getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-current-branch"))
-          getDefaultBranch.mockReturnValueOnce(Promise.resolve("my-default-branch"))
-          checkIfBranchExistsLocally.mockReturnValueOnce(Promise.resolve(false))
-          const branchCheckoutFunction = jest.fn()
-          checkoutBranch.mockImplementationOnce(branchToCheckout => {
-            console.log("Mocking the checkout of the given branch branch")
-            branchCheckoutFunction()
-            expect(branchToCheckout).toEqual("my-branch")
-          })
 
-          await reCheckoutBranchFromRemote("my-branch")
-          expect(branchCheckoutFunction).toBeCalled()
-        })
+      test("throws when the branch is the default branch", async () => {
+        resolves(git.checkIfBranchExistsLocally, true)
+
+        await assert.rejects(
+          reCheckoutBranchFromRemote("my-default-branch"),
+          error => error === "The given branch is the default branch. Can't remove the branch.",
+        )
+      })
+
+      test("deletes the local branch and checks it out from remote", async () => {
+        resolves(git.checkIfBranchExistsLocally, true)
+
+        await reCheckoutBranchFromRemote("my-branch")
+
+        assert.deepEqual(argumentsOf(git.deleteBranch), [["my-branch"]])
+        assert.deepEqual(argumentsOf(git.checkoutBranch), [["my-branch"]])
+      })
+
+      test("checks out the branch from remote when it does not exist locally", async () => {
+        resolves(git.checkIfBranchExistsLocally, false)
+
+        await reCheckoutBranchFromRemote("my-branch")
+
+        assert.equal(git.deleteBranch.mock.callCount(), 0)
+        assert.deepEqual(argumentsOf(git.checkoutBranch), [["my-branch"]])
       })
     })
   })
+
   describe("updateBranch", () => {
-    describe("when branch doesn't exist in remote", () => {
-      test("calls log with message about not updating", async () => {
-        checkIfBranchExistsInRemote.mockReturnValueOnce(Promise.resolve(false))
-        const logFunction = jest.fn()
-        log.mockImplementationOnce(message => {
-          logFunction()
-          expect(message).toEqual("Branch 'my-branch' doesn't exist in remote. Not updating.")
-        })
-  
-        await updateBranch("my-branch")
-        expect(logFunction).toBeCalled()
+    describe("when the branch does not exist in remote", () => {
+      beforeEach(() => {
+        resolves(git.checkIfBranchExistsInRemote, false)
       })
-      test("calls improveKnowledgeOfRemoteBranches when remote has not been updated", async () => {
-        const remoteBranchKnowledgeImproveFunctionToCall = jest.fn()
-        improveKnowledgeOfRemoteBranches.mockImplementationOnce(() => {
-          console.log("Mocking improveKnowledgeOfRemoteBranches()")
-          remoteBranchKnowledgeImproveFunctionToCall()
-        })
-        checkIfBranchExistsInRemote.mockReturnValueOnce(Promise.resolve(false))
-        
+
+      test("logs that the branch is not updated", async () => {
         await updateBranch("my-branch")
-        expect(remoteBranchKnowledgeImproveFunctionToCall).toBeCalled()
+
+        assert.deepEqual(argumentsOf(logger.log), [["Branch 'my-branch' doesn't exist in remote. Not updating."]])
+        assert.equal(git.updateBranchWithPullRebase.mock.callCount(), 0)
       })
-      test("will not call improveKnowledgeOfRemoteBranches when remote has been updated", async () => {
-        const remoteBranchKnowledgeImproveFunctionNotToBeCalled = jest.fn()
-        improveKnowledgeOfRemoteBranches.mockImplementationOnce(() => {s
-          remoteBranchKnowledgeImproveFunctionNotToBeCalled()
-        })
-        checkIfBranchExistsInRemote.mockReturnValueOnce(Promise.resolve(false))
-        
+
+      test("updates the remote branch list when the remote is not updated yet", async () => {
+        await updateBranch("my-branch")
+
+        assert.equal(git.improveKnowledgeOfRemoteBranches.mock.callCount(), 1)
+      })
+
+      test("does not update the remote branch list when the remote is already updated", async () => {
         await updateBranch("my-branch", true)
-        expect(remoteBranchKnowledgeImproveFunctionNotToBeCalled).not.toBeCalled()
+
+        assert.equal(git.improveKnowledgeOfRemoteBranches.mock.callCount(), 0)
       })
     })
-    describe("when branch exists in remote", () => {
-      test("calls updateBranchWithPullRebase()", async () => {
-        checkIfBranchExistsInRemote.mockReturnValueOnce(Promise.resolve(true))
-        const updateBranchWithPullRebaseFunction = jest.fn()
-        updateBranchWithPullRebase.mockImplementationOnce(() => {
-          console.log("Mocking updateBranchWithPullRebase()")
-          updateBranchWithPullRebaseFunction()
-        })
-        
-        await updateBranch("my-branch", true)
-        expect(updateBranchWithPullRebaseFunction).toBeCalled()
+
+    describe("when the branch exists in remote", () => {
+      const warnings = () => argumentsOf(logger.logWarning).map(([message]) => message)
+      const logs = () => argumentsOf(logger.log).map(([message]) => message)
+
+      beforeEach(() => {
+        resolves(git.checkIfBranchExistsInRemote, true)
       })
-      describe("and calling updateBranchWithPullRebase() throws an error", () => {
-        describe("git status has conflicts", () => {
-          describe("and rebase abort fails", () => {
-            test("throws error", async () => {
-              checkIfBranchExistsInRemote.mockReturnValueOnce(Promise.resolve(true))
-              log.mockImplementationOnce()
-              updateBranchWithPullRebase.mockImplementationOnce(() => { throw("error") })
-              logWarning.mockImplementationOnce()
-              getStatus.mockReturnValueOnce(Promise.resolve({conflicted: ["file"]}))
-              const logWarningFunction = jest.fn()
-              let logWarningMessage
-              logWarning.mockImplementationOnce(warning => {
-                logWarningFunction()
-                logWarningMessage = warning
-              })
-              const abortRebaseFunction = jest.fn()
-              abortRebase.mockImplementationOnce(() => {
-                abortRebaseFunction()
-                throw("rebase error")
-              })
-              const anotherLogWarningFunction = jest.fn()
-              let anotherLogWarningMessage
-              logWarning.mockImplementationOnce(message => {
-                anotherLogWarningFunction()
-                anotherLogWarningMessage = message
-              })
-    
-              try {
-                await updateBranch("my-branch", true)
-                expect(true).toBe(false) // fails the test if nothing is thrown
-              } catch (error) {
-                expect(logWarningFunction).toBeCalled()
-                expect(logWarningMessage).toEqual("Files conflicted. Aborting update.")
-                expect(abortRebaseFunction).toBeCalled()
-                expect(anotherLogWarningFunction).toBeCalled()
-                expect(anotherLogWarningMessage).toEqual("Could not abort rebase.")
-                expect(error).toEqual("rebase error")
-              }
-            })
+
+      describe("and the pull fails", () => {
+        beforeEach(() => {
+          throws(git.updateBranchWithPullRebase, "pull error")
+        })
+
+        test("logs the failure and throws when there are no conflicts", async () => {
+          resolves(git.getStatus, {})
+
+          await assert.rejects(updateBranch("my-branch", true), error => error === "pull error")
+
+          assert.ok(warnings().includes("Encountered an error with the update."))
+          assert.ok(logs().includes("Branch update failed."))
+        })
+
+        describe("with conflicts", () => {
+          beforeEach(() => {
+            resolves(git.getStatus, { conflicted: ["file"] })
           })
-          describe("and rebase abort succeeds", () => {
-            describe("and user wants to re-checkout the branch from remote", () => {
-              test("calls reCheckoutBranchFromRemote()", async () => {
-                checkIfBranchExistsInRemote.mockReturnValueOnce(Promise.resolve(true))
-                log.mockImplementationOnce()
-                updateBranchWithPullRebase.mockImplementationOnce(() => { throw("error") })
-                logWarning.mockImplementationOnce()
-                getStatus.mockReturnValueOnce(Promise.resolve({conflicted: ["file"]}))
-                const logWarningFunction = jest.fn()
-                let logWarningMessage
-                logWarning.mockImplementationOnce(warning => {
-                  logWarningFunction()
-                  logWarningMessage = warning
-                })
-                const abortRebaseFunction = jest.fn()
-                abortRebase.mockImplementationOnce(() => {
-                  abortRebaseFunction()
-                })
-                const logFunction = jest.fn()
-                let logMessage
-                log.mockImplementationOnce(message => {
-                  logFunction()
-                  logMessage = message
-                })
-                getUserConfirmation.mockReturnValueOnce(Promise.resolve(true)) 
-                getCurrentBranch.mockReturnValueOnce(Promise.resolve("my-branch"))
-                getDefaultBranch.mockReturnValueOnce(Promise.resolve("my-default-branch"))
-                checkoutBranch.mockImplementationOnce()
-                deleteBranch.mockImplementationOnce()
-                const checkoutFunction = jest.fn()
-                checkoutBranch.mockImplementationOnce(() => {
-                  checkoutFunction()
-                })
-                log.mockImplementationOnce()
-                log.mockImplementationOnce()
-                log.mockImplementationOnce()
-                const finalLogFunction = jest.fn()
-                let finalLogMessage
-                log.mockImplementationOnce(message => {
-                  finalLogFunction()
-                  finalLogMessage = message
-                })
-      
-                try {
-                  await updateBranch("my-branch", true)
-                  expect(true).toBe(false) // fails the test if nothing is thrown
-                } catch (error) {
-                  expect(logWarningFunction).toBeCalled()
-                  expect(logWarningMessage).toEqual("Files conflicted. Aborting update.")
-                  expect(abortRebaseFunction).toBeCalled()
-                  expect(logFunction).toBeCalled()
-                  expect(logMessage).toEqual("Rebase aborted")
-                  expect(checkoutFunction).toBeCalled()
-                  expect(finalLogFunction).toBeCalled()
-                  expect(finalLogMessage).toEqual("Branch 'my-branch' updated.")
-                  
-                }
-              })
-            })
-            describe("and user doesn't want to re-checkout the branch from remote", () => {
-              test("throws error", async () => {
-                checkIfBranchExistsInRemote.mockReturnValueOnce(Promise.resolve(true))
-                log.mockImplementationOnce()
-                updateBranchWithPullRebase.mockImplementationOnce(() => { throw("error") })
-                logWarning.mockImplementationOnce()
-                getStatus.mockReturnValueOnce(Promise.resolve({conflicted: ["file"]}))
-                const logWarningFunction = jest.fn()
-                let logWarningMessage
-                logWarning.mockImplementationOnce(warning => {
-                  logWarningFunction()
-                  logWarningMessage = warning
-                })
-                const abortRebaseFunction = jest.fn()
-                abortRebase.mockImplementationOnce(() => {
-                  abortRebaseFunction()
-                })
-                const logFunction = jest.fn()
-                let logMessage
-                log.mockImplementationOnce(message => {
-                  logFunction()
-                  logMessage = message
-                })
-                getUserConfirmation.mockReturnValueOnce(Promise.resolve(false))  
-      
-                try {
-                  await updateBranch("my-branch", true)
-                  expect(true).toBe(false) // fails the test if nothing is thrown
-                } catch (error) {
-                  expect(logWarningFunction).toBeCalled()
-                  expect(logWarningMessage).toEqual("Files conflicted. Aborting update.")
-                  expect(abortRebaseFunction).toBeCalled()
-                  expect(logFunction).toBeCalled()
-                  expect(logMessage).toEqual("Rebase aborted")
-                  expect(error).toEqual("Not removing the local branch or checkout from remote")
-                }
-              })
-            })
+
+          test("logs a warning and throws when the rebase abort fails", async () => {
+            throws(git.abortRebase, "rebase error")
+
+            await assert.rejects(updateBranch("my-branch", true), error => error === "rebase error")
+
+            assert.ok(warnings().includes("Could not abort rebase."))
+          })
+
+          test("aborts the rebase and throws when the user declines the re-checkout", async () => {
+            resolves(userInput.getUserConfirmation, false)
+
+            await assert.rejects(
+              updateBranch("my-branch", true),
+              error => error === "Not removing the local branch or checkout from remote",
+            )
+
+            assert.equal(git.abortRebase.mock.callCount(), 1)
+            assert.equal(git.deleteBranch.mock.callCount(), 0)
+          })
+
+          test("aborts the rebase and checks out the branch from remote when the user accepts the re-checkout", async () => {
+            resolves(userInput.getUserConfirmation, true)
+            branches({ current: "my-branch", defaultBranch: "my-default-branch" })
+
+            await updateBranch("my-branch", true)
+
+            assert.equal(git.abortRebase.mock.callCount(), 1)
+            assert.deepEqual(argumentsOf(git.checkoutBranch), [["my-default-branch"], ["my-branch"]])
+            assert.equal(logs().at(-1), "Branch 'my-branch' updated.")
           })
         })
-        describe("git status doesn't have conflicts", () => {
-          test("calls log with branch update failed", async () => {
-            checkIfBranchExistsInRemote.mockReturnValueOnce(Promise.resolve(true))
-            log.mockImplementationOnce()
-            updateBranchWithPullRebase.mockImplementationOnce(() => { throw("error") })
-            const logWarningFunction = jest.fn()
-            let logWarningMessage
-            logWarning.mockImplementationOnce(warning => {
-              logWarningFunction()
-              logWarningMessage = warning
-            })
-            getStatus.mockReturnValueOnce(Promise.resolve({}))
-            const logFunction = jest.fn()
-            let logMessage
-            log.mockImplementationOnce(message => {
-              logFunction()
-              logMessage = message
-            })
-  
-            try {
-              await updateBranch("my-branch", true)
-              expect(true).toBe(false) // fails the test if nothing is thrown
-            } catch (error) {
-              expect(logWarningFunction).toBeCalled()
-              expect(logWarningMessage).toEqual("Encountered an error with the update.")
-              expect(logFunction).toBeCalled()
-              expect(logMessage).toEqual("Branch update failed.")
-            }
-          })
-        })
+      })
+
+      test("pulls the branch with a rebase", async () => {
+        await updateBranch("my-branch", true)
+
+        assert.deepEqual(argumentsOf(git.updateBranchWithPullRebase), [["my-branch"]])
       })
     })
   })
